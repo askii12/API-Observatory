@@ -42,12 +42,17 @@ func main() {
 	// Initialize repositories.
 	monitorRepo := postgres.NewMonitorRepository(db)
 	probeResultRepo := postgres.NewProbeResultRepository(db)
+	analyticsRepo := postgres.NewAnalyticsRepository(db)
 
 	// Initialize handlers.
 	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
 	probeResultHandler := httptransport.NewProbeResultHandler(
 		monitorRepo,
 		probeResultRepo,
+	)
+	analyticsHandler := httptransport.NewAnalyticsHandler(
+		monitorRepo,
+		analyticsRepo,
 	)
 
 	mux := http.NewServeMux()
@@ -87,6 +92,10 @@ func main() {
 	mux.HandleFunc(
 		"GET /api/v1/monitors/{id}/results",
 		probeResultHandler.List,
+	)
+	mux.HandleFunc(
+		"GET /api/v1/monitors/{id}/analytics",
+		analyticsHandler.Get,
 	)
 
 	server := &http.Server{
