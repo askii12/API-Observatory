@@ -109,6 +109,30 @@ func (m *mockMonitorRepository) Delete(
 
 	return sql.ErrNoRows
 }
+func (m *mockMonitorRepository) Complete(
+	ctx context.Context,
+	monitorID string,
+	workerID string,
+) error {
+	if m.err != nil {
+		return m.err
+	}
+
+	return nil
+}
+
+func (m *mockMonitorRepository) Release(
+	ctx context.Context,
+	monitorID string,
+	workerID string,
+	retryAfter time.Duration,
+) error {
+	if m.err != nil {
+		return m.err
+	}
+
+	return nil
+}
 
 func newTestServer(repo domain.MonitorRepository) http.Handler {
 	handler := NewMonitorHandler(repo)

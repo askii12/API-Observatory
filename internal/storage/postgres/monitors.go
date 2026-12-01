@@ -290,3 +290,112 @@ func (r *MonitorRepository) ClaimDue(
 
 	return monitors, nil
 }
+
+// Complete schedules the next run and releases the monitor lease.
+func (r *MonitorRepository) Complete(
+	ctx context.Context,
+	monitorID string,
+	workerID string,
+) error {
+	monitorID = strings.TrimSpace(monitorID)
+	workerID = strings.TrimSpace(workerID)
+
+	if monitorID == "" {
+		return fmt.Errorf("monitor ID must not be empty")
+	}
+
+	if workerID == "" {
+		return fmt.Errorf("worker ID must not be empty")
+	}
+
+	const query = `
+        UPDATE monitors
+        SET
+            next_run_at = NOW() + (interval_seconds * INTERVAL '1 second'),
+            lease_owner = NULL,
+            lease_expires_at = NULL
+        WHERE id::text = $1
+          AND lease_owner = $2
+          AND lease_expires_at > NOW()
+    `
+
+	result, err := r.db.ExecContext(ctx, query, monitorID, workerID)
+	if err != nil {
+		return fmt.Errorf("complete monitor: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("get completed monitor rows affected: %w", err)
+	}
+
+	if affected == 0 {
+		return fmt.Errorf(
+			"monitor %s lease is not owned by worker %s",
+			monitorID,
+			workerID,
+		)
+	}
+
+	return nil
+}
+
+// Release releases a monitor lease and schedules a retry.
+func (r *MonitorRepository) Release(
+	ctx context.Context,
+	monitorID string,
+	workerID string,
+	retryAfter time.Duration,
+) error {
+	monitorID = strings.TrimSpace(monitorID)
+	workerID = strings.TrimSpace(workerID)
+
+	if monitorID == "" {
+		return fmt.Errorf("monitor ID must not be empty")
+	}
+
+	if workerID == "" {
+		return fmt.Errorf("worker ID must not be empty")
+	}
+
+	if retryAfter < time.Microsecond {
+		return fmt.Errorf("retry delay must be at least one microsecond")
+	}
+
+	const query = `
+        UPDATE monitors
+        SET
+            next_run_at = NOW() + ($3 * INTERVAL '1 microsecond'),
+            lease_owner = NULL,
+            lease_expires_at = NULL
+        WHERE id::text = $1
+          AND lease_owner = $2
+          AND lease_expires_at > NOW()
+    `
+
+	result, err := r.db.ExecContext(
+		ctx,
+		query,
+		monitorID,
+		workerID,
+		retryAfter.Microseconds(),
+	)
+	if err != nil {
+		return fmt.Errorf("release monitor: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("get released monitor rows affected: %w", err)
+	}
+
+	if affected == 0 {
+		return fmt.Errorf(
+			"monitor %s lease is not owned by worker %s",
+			monitorID,
+			workerID,
+		)
+	}
+
+	return nil
+}

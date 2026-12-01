@@ -262,3 +262,202 @@ func TestMonitorRepositoryClaimDueRejectsInvalidArguments(t *testing.T) {
 		})
 	}
 }
+func TestMonitorRepositoryComplete(t *testing.T) {
+	db, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	monitor := createClaimTestMonitor(t, repo, "Complete monitor", true)
+
+	claimed, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("claim monitor: %v", err)
+	}
+	if len(claimed) != 1 {
+		t.Fatalf("expected 1 claimed monitor, got %d", len(claimed))
+	}
+
+	if err := repo.Complete(ctx, monitor.ID, "worker-1"); err != nil {
+		t.Fatalf("complete monitor: %v", err)
+	}
+
+	var nextRunIsFuture bool
+	var leaseOwnerIsNull bool
+	var leaseExpiryIsNull bool
+
+	err = db.QueryRowContext(
+		ctx,
+		`SELECT
+            next_run_at > NOW() + INTERVAL '55 seconds',
+            lease_owner IS NULL,
+            lease_expires_at IS NULL
+         FROM monitors
+         WHERE id = $1`,
+		monitor.ID,
+	).Scan(
+		&nextRunIsFuture,
+		&leaseOwnerIsNull,
+		&leaseExpiryIsNull,
+	)
+	if err != nil {
+		t.Fatalf("query completed monitor: %v", err)
+	}
+
+	if !nextRunIsFuture {
+		t.Error("expected next_run_at to be scheduled approximately 60 seconds ahead")
+	}
+	if !leaseOwnerIsNull {
+		t.Error("expected lease_owner to be NULL")
+	}
+	if !leaseExpiryIsNull {
+		t.Error("expected lease_expires_at to be NULL")
+	}
+}
+func TestMonitorRepositoryRelease(t *testing.T) {
+	db, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	monitor := createClaimTestMonitor(t, repo, "Release monitor", true)
+
+	claimed, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("claim monitor: %v", err)
+	}
+	if len(claimed) != 1 {
+		t.Fatalf("expected 1 claimed monitor, got %d", len(claimed))
+	}
+
+	retryAfter := 2 * time.Minute
+
+	if err := repo.Release(ctx, monitor.ID, "worker-1", retryAfter); err != nil {
+		t.Fatalf("release monitor: %v", err)
+	}
+
+	var retryIsScheduled bool
+	var leaseOwnerIsNull bool
+	var leaseExpiryIsNull bool
+
+	err = db.QueryRowContext(
+		ctx,
+		`SELECT
+            next_run_at > NOW() + INTERVAL '110 seconds',
+            lease_owner IS NULL,
+            lease_expires_at IS NULL
+         FROM monitors
+         WHERE id = $1`,
+		monitor.ID,
+	).Scan(
+		&retryIsScheduled,
+		&leaseOwnerIsNull,
+		&leaseExpiryIsNull,
+	)
+	if err != nil {
+		t.Fatalf("query released monitor: %v", err)
+	}
+
+	if !retryIsScheduled {
+		t.Error("expected retry to be scheduled approximately 2 minutes ahead")
+	}
+	if !leaseOwnerIsNull {
+		t.Error("expected lease_owner to be NULL")
+	}
+	if !leaseExpiryIsNull {
+		t.Error("expected lease_expires_at to be NULL")
+	}
+
+	// The monitor must not be claimable before its retry time.
+	nextBatch, err := repo.ClaimDue(ctx, "worker-2", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("claim released monitor: %v", err)
+	}
+	if len(nextBatch) != 0 {
+		t.Errorf("expected no monitor to be claimable yet, got %d", len(nextBatch))
+	}
+}
+func TestMonitorRepositoryCompleteRejectsWrongWorker(t *testing.T) {
+	_, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	monitor := createClaimTestMonitor(t, repo, "Ownership monitor", true)
+
+	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("claim monitor: %v", err)
+	}
+
+	err = repo.Complete(ctx, monitor.ID, "worker-2")
+	if err == nil {
+		t.Fatal("expected error when completing another worker's monitor")
+	}
+}
+
+func TestMonitorRepositoryReleaseRejectsWrongWorker(t *testing.T) {
+	_, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	monitor := createClaimTestMonitor(t, repo, "Ownership monitor", true)
+
+	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("claim monitor: %v", err)
+	}
+
+	err = repo.Release(ctx, monitor.ID, "worker-2", time.Minute)
+	if err == nil {
+		t.Fatal("expected error when releasing another worker's monitor")
+	}
+}
+func TestMonitorRepositoryCompleteRejectsExpiredLease(t *testing.T) {
+	db, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	monitor := createClaimTestMonitor(t, repo, "Expired lease monitor", true)
+
+	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("claim monitor: %v", err)
+	}
+
+	_, err = db.ExecContext(
+		ctx,
+		`UPDATE monitors
+         SET lease_expires_at = NOW() - INTERVAL '1 second'
+         WHERE id = $1`,
+		monitor.ID,
+	)
+	if err != nil {
+		t.Fatalf("expire lease: %v", err)
+	}
+
+	err = repo.Complete(ctx, monitor.ID, "worker-1")
+	if err == nil {
+		t.Fatal("expected error when completing monitor with expired lease")
+	}
+}
+
+func TestMonitorRepositoryReleaseRejectsExpiredLease(t *testing.T) {
+	db, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	monitor := createClaimTestMonitor(t, repo, "Expired lease monitor", true)
+
+	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	if err != nil {
+		t.Fatalf("claim monitor: %v", err)
+	}
+
+	_, err = db.ExecContext(
+		ctx,
+		`UPDATE monitors
+         SET lease_expires_at = NOW() - INTERVAL '1 second'
+         WHERE id = $1`,
+		monitor.ID,
+	)
+	if err != nil {
+		t.Fatalf("expire lease: %v", err)
+	}
+
+	err = repo.Release(ctx, monitor.ID, "worker-1", time.Minute)
+	if err == nil {
+		t.Fatal("expected error when releasing monitor with expired lease")
+	}
+}
