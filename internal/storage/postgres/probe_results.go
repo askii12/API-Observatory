@@ -48,14 +48,18 @@ func (r *ProbeResultRepository) Create(
 
 	return nil
 }
-
 func (r *ProbeResultRepository) ListByMonitorID(
 	ctx context.Context,
 	monitorID string,
 	limit int,
+	offset int,
 ) ([]domain.ProbeResult, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("limit must be positive")
+	}
+
+	if offset < 0 {
+		return nil, fmt.Errorf("offset must not be negative")
 	}
 
 	const query = `
@@ -71,9 +75,10 @@ func (r *ProbeResultRepository) ListByMonitorID(
 		WHERE monitor_id = $1
 		ORDER BY checked_at DESC, id DESC
 		LIMIT $2
+		OFFSET $3
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, monitorID, limit)
+	rows, err := r.db.QueryContext(ctx, query, monitorID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list probe results: %w", err)
 	}

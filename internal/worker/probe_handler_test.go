@@ -40,6 +40,7 @@ func (f *fakeProbeResultRepository) ListByMonitorID(
 	context.Context,
 	string,
 	int,
+	int,
 ) ([]domain.ProbeResult, error) {
 	return nil, nil
 }

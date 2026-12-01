@@ -9,5 +9,6 @@ type ProbeResultRepository interface {
 		ctx context.Context,
 		monitorID string,
 		limit int,
+		offset int,
 	) ([]ProbeResult, error)
 }

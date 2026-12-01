@@ -39,9 +39,16 @@ func main() {
 	log.Println("Database connected")
 	log.Println("Database migrations completed")
 
-	// Initialize repository and handler.
+	// Initialize repositories.
 	monitorRepo := postgres.NewMonitorRepository(db)
+	probeResultRepo := postgres.NewProbeResultRepository(db)
+
+	// Initialize handlers.
 	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
+	probeResultHandler := httptransport.NewProbeResultHandler(
+		monitorRepo,
+		probeResultRepo,
+	)
 
 	mux := http.NewServeMux()
 
@@ -77,6 +84,10 @@ func main() {
 	mux.HandleFunc("GET /api/v1/monitors/{id}", monitorHandler.Get)
 	mux.HandleFunc("PUT /api/v1/monitors/{id}", monitorHandler.Update)
 	mux.HandleFunc("DELETE /api/v1/monitors/{id}", monitorHandler.Delete)
+	mux.HandleFunc(
+		"GET /api/v1/monitors/{id}/results",
+		probeResultHandler.List,
+	)
 
 	server := &http.Server{
 		Addr:              addr,

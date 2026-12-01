@@ -52,6 +52,7 @@ func TestProbeResultRepositoryCreate(t *testing.T) {
 		context.Background(),
 		monitor.ID,
 		10,
+		0,
 	)
 	if err != nil {
 		t.Fatalf("list probe results: %v", err)
@@ -127,6 +128,7 @@ func TestProbeResultRepositoryListByMonitorID(t *testing.T) {
 		context.Background(),
 		monitor.ID,
 		10,
+		0,
 	)
 	if err != nil {
 		t.Fatalf("list probe results: %v", err)
@@ -176,6 +178,7 @@ func TestProbeResultRepositoryLimit(t *testing.T) {
 		context.Background(),
 		monitor.ID,
 		2,
+		0,
 	)
 	if err != nil {
 		t.Fatalf("list probe results: %v", err)
@@ -204,6 +207,7 @@ func TestProbeResultRepositoryEmpty(t *testing.T) {
 		context.Background(),
 		monitor.ID,
 		10,
+		0,
 	)
 	if err != nil {
 		t.Fatalf("list probe results: %v", err)
@@ -227,6 +231,7 @@ func TestProbeResultRepositoryInvalidLimit(t *testing.T) {
 			context.Background(),
 			"00000000-0000-0000-0000-000000000000",
 			limit,
+			0,
 		)
 
 		if err == nil {
@@ -249,5 +254,65 @@ func TestProbeResultRepositoryCreateMonitorNotFound(t *testing.T) {
 	err := repo.Create(context.Background(), result)
 	if err == nil {
 		t.Fatal("expected foreign key violation for nonexistent monitor")
+	}
+}
+func TestProbeResultRepositoryOffset(t *testing.T) {
+	db, monitorRepo := setupIntegrationDB(t)
+	repo := NewProbeResultRepository(db)
+
+	monitor := createTestMonitor(t, monitorRepo)
+	baseTime := time.Now().UTC().Truncate(time.Microsecond)
+
+	// Create five results with different timestamps.
+	for i := 0; i < 5; i++ {
+		result := domain.ProbeResult{
+			MonitorID: monitor.ID,
+			Status:    domain.ProbeStatusSuccess,
+			LatencyMs: int64(100 + i),
+			CheckedAt: baseTime.Add(time.Duration(i) * time.Second),
+		}
+
+		if err := repo.Create(context.Background(), result); err != nil {
+			t.Fatalf("create probe result: %v", err)
+		}
+	}
+
+	// Skip the two newest results and retrieve the next two.
+	results, err := repo.ListByMonitorID(
+		context.Background(),
+		monitor.ID,
+		2,
+		2,
+	)
+	if err != nil {
+		t.Fatalf("list probe results: %v", err)
+	}
+
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+
+	if results[0].LatencyMs != 102 {
+		t.Errorf("expected first result latency 102, got %d", results[0].LatencyMs)
+	}
+
+	if results[1].LatencyMs != 101 {
+		t.Errorf("expected second result latency 101, got %d", results[1].LatencyMs)
+	}
+}
+
+func TestProbeResultRepositoryInvalidOffset(t *testing.T) {
+	db, _ := setupIntegrationDB(t)
+	repo := NewProbeResultRepository(db)
+
+	_, err := repo.ListByMonitorID(
+		context.Background(),
+		"00000000-0000-0000-0000-000000000000",
+		10,
+		-1,
+	)
+
+	if err == nil {
+		t.Fatal("expected error for negative offset")
 	}
 }
