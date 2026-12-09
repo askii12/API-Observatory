@@ -95,6 +95,13 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - Avoid holding database transactions open while making outbound HTTP requests.
 - Make result persistence idempotent where practical.
 
+### Logging
+
+- Both processes log with `log/slog` to stderr; `LOG_LEVEL` and `LOG_FORMAT` (`text` or `json`) select level and format.
+- API: one `http request` record per request, correlated by `request_id` (`X-Request-ID` header). Errors behind `500` responses are logged with the same `request_id` and are not returned to clients.
+- Worker: records carry `worker_id`, and per-monitor failures carry `monitor_id`.
+- Never logged: query strings, request headers, `DATABASE_URL`.
+
 ### Process lifecycle
 
 API (`cmd/api`):

@@ -83,7 +83,7 @@ func run() error {
 		return fmt.Errorf("listen on %s: %w", cfg.HTTP.Addr, err)
 	}
 
-	handler := newRouter(db)
+	handler := httptransport.RequestLogger(logger, newRouter(db))
 	server := newHTTPServer(handler, cfg.HTTP, logger)
 
 	logger.Info(

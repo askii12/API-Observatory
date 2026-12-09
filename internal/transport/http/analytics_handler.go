@@ -66,11 +66,7 @@ func (h *AnalyticsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		writeError(
-			w,
-			http.StatusInternalServerError,
-			"failed to get monitor",
-		)
+		writeInternalError(w, r, "failed to get monitor", err)
 		return
 	}
 
@@ -82,11 +78,7 @@ func (h *AnalyticsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		to,
 	)
 	if err != nil {
-		writeError(
-			w,
-			http.StatusInternalServerError,
-			"failed to get monitor metrics",
-		)
+		writeInternalError(w, r, "failed to get monitor metrics", err)
 		return
 	}
 
@@ -99,11 +91,7 @@ func (h *AnalyticsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		bucketSize,
 	)
 	if err != nil {
-		writeError(
-			w,
-			http.StatusInternalServerError,
-			"failed to get availability timeline",
-		)
+		writeInternalError(w, r, "failed to get availability timeline", err)
 		return
 	}
 
@@ -116,11 +104,7 @@ func (h *AnalyticsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		bucketSize,
 	)
 	if err != nil {
-		writeError(
-			w,
-			http.StatusInternalServerError,
-			"failed to get latency timeline",
-		)
+		writeInternalError(w, r, "failed to get latency timeline", err)
 		return
 	}
 

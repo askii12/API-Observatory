@@ -2,6 +2,14 @@
 
 The HTTP transport layer contains routing, handlers, request validation, and response mapping.
 
+## Request ID and logging
+
+`RequestLogger` wraps the router:
+
+- Every response carries an `X-Request-ID` header. A client-supplied `X-Request-ID` is reused if it has 1–64 characters from `A-Z a-z 0-9 . _ -`; otherwise a random ID is generated.
+- One `http request` record is logged per request with `request_id`, `method`, `path`, `route`, `status`, `duration_ms` and `bytes`. Query strings and headers are not logged. `/healthz` and `/readyz` are logged at debug level.
+- Handlers get the request-scoped logger with `LoggerFromContext`. A `500` response logs the underlying error with the same `request_id`; the client only receives a generic message.
+
 ## Monitor endpoints
 
 | Method | Endpoint | Description |

@@ -87,11 +87,7 @@ func (h *ProbeResultHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		writeError(
-			w,
-			http.StatusInternalServerError,
-			"failed to get monitor",
-		)
+		writeInternalError(w, r, "failed to get monitor", err)
 		return
 	}
 
@@ -103,11 +99,7 @@ func (h *ProbeResultHandler) List(w http.ResponseWriter, r *http.Request) {
 		offset,
 	)
 	if err != nil {
-		writeError(
-			w,
-			http.StatusInternalServerError,
-			"failed to list probe results",
-		)
+		writeInternalError(w, r, "failed to list probe results", err)
 		return
 	}
 

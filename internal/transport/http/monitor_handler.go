@@ -49,6 +49,19 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	})
 }
 
+// writeInternalError logs err with the request-scoped logger and responds
+// with a generic 500. The cause (for example, a PostgreSQL error) is kept in
+// the logs and never sent to the client.
+func writeInternalError(
+	w http.ResponseWriter,
+	r *http.Request,
+	message string,
+	err error,
+) {
+	LoggerFromContext(r.Context()).ErrorContext(r.Context(), message, "error", err)
+	writeError(w, http.StatusInternalServerError, message)
+}
+
 func decodeJSON(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -130,7 +143,7 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.repo.Create(r.Context(), monitor); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create monitor")
+		writeInternalError(w, r, "failed to create monitor", err)
 		return
 	}
 
@@ -140,7 +153,7 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 func (h *MonitorHandler) List(w http.ResponseWriter, r *http.Request) {
 	monitors, err := h.repo.List(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list monitors")
+		writeInternalError(w, r, "failed to list monitors", err)
 		return
 	}
 
@@ -161,7 +174,7 @@ func (h *MonitorHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to get monitor")
+		writeInternalError(w, r, "failed to get monitor", err)
 		return
 	}
 
@@ -205,7 +218,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update monitor")
+		writeInternalError(w, r, "failed to update monitor", err)
 		return
 	}
 
@@ -227,7 +240,7 @@ func (h *MonitorHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete monitor")
+		writeInternalError(w, r, "failed to delete monitor", err)
 		return
 	}
 
