@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -12,13 +12,20 @@ import (
 	"github.com/askii12/api-observatory/internal/config"
 )
 
-func newHTTPServer(handler http.Handler, cfg config.HTTPServer) *http.Server {
+func newHTTPServer(
+	handler http.Handler,
+	cfg config.HTTPServer,
+	logger *slog.Logger,
+) *http.Server {
 	return &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
+		// Server-level problems (failed TLS handshakes, panics in handlers)
+		// go through the structured logger instead of the standard log.
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 }
 
@@ -34,6 +41,7 @@ func serve(
 	server *http.Server,
 	listener net.Listener,
 	shutdownTimeout time.Duration,
+	logger *slog.Logger,
 ) error {
 	serveErr := make(chan error, 1)
 
@@ -47,7 +55,7 @@ func serve(
 	case <-ctx.Done():
 	}
 
-	log.Printf("Shutting down API, waiting up to %s for in-flight requests", shutdownTimeout)
+	logger.Info("shutting down API, waiting for in-flight requests", "timeout", shutdownTimeout)
 
 	// ctx is already cancelled; the shutdown needs its own deadline.
 	shutdownCtx, cancel := context.WithTimeout(

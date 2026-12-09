@@ -15,6 +15,8 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | required | PostgreSQL connection string |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `LOG_FORMAT` | `text` | `text` for local development, `json` for containers and log collectors |
 
 ## API (`cmd/api`)
 

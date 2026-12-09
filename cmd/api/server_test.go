@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"testing"
@@ -23,6 +24,8 @@ var testHTTPConfig = config.HTTPServer{
 	IdleTimeout:       testWait,
 }
 
+var testLogger = slog.New(slog.DiscardHandler)
+
 // startServe runs serve on a random local port and returns the base URL and
 // a channel that receives serve's result.
 func startServe(
@@ -41,7 +44,7 @@ func startServe(
 	done := make(chan error, 1)
 
 	go func() {
-		done <- serve(ctx, newHTTPServer(handler, testHTTPConfig), listener, shutdownTimeout)
+		done <- serve(ctx, newHTTPServer(handler, testHTTPConfig, testLogger), listener, shutdownTimeout, testLogger)
 	}()
 
 	return "http://" + listener.Addr().String(), done
@@ -185,9 +188,10 @@ func TestServeReturnsErrorWhenServerFails(t *testing.T) {
 	go func() {
 		done <- serve(
 			context.Background(),
-			newHTTPServer(http.NotFoundHandler(), testHTTPConfig),
+			newHTTPServer(http.NotFoundHandler(), testHTTPConfig, testLogger),
 			listener,
 			time.Second,
+			testLogger,
 		)
 	}()
 

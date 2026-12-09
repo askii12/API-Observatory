@@ -9,15 +9,30 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/askii12/api-observatory/internal/worker"
 )
 
+// Log formats accepted by LOG_FORMAT.
+const (
+	LogFormatText = "text"
+	LogFormatJSON = "json"
+)
+
+// Log configures the process logger.
+type Log struct {
+	Level  slog.Level
+	Format string // LogFormatText or LogFormatJSON.
+}
+
 // API is the configuration of cmd/api.
 type API struct {
 	DatabaseURL string
+	Log         Log
 	HTTP        HTTPServer
 }
 
@@ -38,6 +53,7 @@ type HTTPServer struct {
 // Worker is the configuration of cmd/worker.
 type Worker struct {
 	DatabaseURL string
+	Log         Log
 	Worker      worker.Config
 }
 
@@ -48,6 +64,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 
 	cfg := API{
 		DatabaseURL: l.required("DATABASE_URL"),
+		Log:         l.log(),
 		HTTP: HTTPServer{
 			Addr:              l.string("HTTP_ADDR", ":8080"),
 			ReadHeaderTimeout: l.duration("HTTP_READ_HEADER_TIMEOUT", 5*time.Second),
@@ -79,6 +96,7 @@ func LoadWorker(
 
 	cfg := Worker{
 		DatabaseURL: l.required("DATABASE_URL"),
+		Log:         l.log(),
 		Worker: worker.Config{
 			WorkerID:        l.string("WORKER_ID", defaults.WorkerID),
 			PollInterval:    l.duration("WORKER_POLL_INTERVAL", defaults.PollInterval),
@@ -130,6 +148,29 @@ func (l *loader) required(key string) string {
 	}
 
 	return value
+}
+
+// log reads LOG_LEVEL (debug, info, warn, error; default info) and
+// LOG_FORMAT (text, json; default text).
+func (l *loader) log() Log {
+	cfg := Log{Level: slog.LevelInfo, Format: LogFormatText}
+
+	if value := l.getenv("LOG_LEVEL"); value != "" {
+		if err := cfg.Level.UnmarshalText([]byte(value)); err != nil {
+			l.fail("LOG_LEVEL", "must be one of debug, info, warn, error, got %q", value)
+			cfg.Level = slog.LevelInfo
+		}
+	}
+
+	switch value := strings.ToLower(l.getenv("LOG_FORMAT")); value {
+	case "":
+	case LogFormatText, LogFormatJSON:
+		cfg.Format = value
+	default:
+		l.fail("LOG_FORMAT", "must be text or json, got %q", value)
+	}
+
+	return cfg
 }
 
 func (l *loader) duration(key string, fallback time.Duration) time.Duration {

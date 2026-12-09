@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ func TestLoadAPIDefaults(t *testing.T) {
 
 	want := API{
 		DatabaseURL: testDSN,
+		Log:         Log{Level: slog.LevelInfo, Format: LogFormatText},
 		HTTP: HTTPServer{
 			Addr:              ":8080",
 			ReadHeaderTimeout: 5 * time.Second,
@@ -121,6 +123,7 @@ func TestLoadWorkerDefaults(t *testing.T) {
 
 	want := Worker{
 		DatabaseURL: testDSN,
+		Log:         Log{Level: slog.LevelInfo, Format: LogFormatText},
 		Worker:      worker.DefaultConfig("host-42"),
 	}
 
@@ -200,6 +203,56 @@ func TestLoadWorkerReportsParseAndValidationErrorsTogether(t *testing.T) {
 	}
 
 	for _, want := range []string{"WORKER_CONCURRENCY", "lease duration"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("LoadWorker() error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+func TestLoadLogConfig(t *testing.T) {
+	tests := []struct {
+		name   string
+		level  string
+		format string
+		want   Log
+	}{
+		{"debug text", "debug", "text", Log{Level: slog.LevelDebug, Format: LogFormatText}},
+		{"warn json", "warn", "json", Log{Level: slog.LevelWarn, Format: LogFormatJSON}},
+		{"case insensitive", "ERROR", "JSON", Log{Level: slog.LevelError, Format: LogFormatJSON}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadAPI(env(map[string]string{
+				"DATABASE_URL": testDSN,
+				"LOG_LEVEL":    tt.level,
+				"LOG_FORMAT":   tt.format,
+			}))
+			if err != nil {
+				t.Fatalf("LoadAPI() error = %v", err)
+			}
+
+			if cfg.Log != tt.want {
+				t.Fatalf("LoadAPI().Log = %+v, want %+v", cfg.Log, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadLogConfigRejectsInvalidValues(t *testing.T) {
+	_, err := LoadWorker(env(map[string]string{
+		"DATABASE_URL": testDSN,
+		"LOG_LEVEL":    "verbose",
+		"LOG_FORMAT":   "xml",
+	}), "host-42")
+	if err == nil {
+		t.Fatal("LoadWorker() error = nil, want error")
+	}
+
+	for _, want := range []string{
+		`LOG_LEVEL: must be one of debug, info, warn, error, got "verbose"`,
+		`LOG_FORMAT: must be text or json, got "xml"`,
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("LoadWorker() error = %q, want it to contain %q", err, want)
 		}

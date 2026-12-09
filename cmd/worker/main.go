@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -11,14 +10,18 @@ import (
 	"time"
 
 	"github.com/askii12/api-observatory/internal/config"
+	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/probe"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	"github.com/askii12/api-observatory/internal/worker"
 )
 
 func main() {
+	// run returns errors instead of exiting, so its deferred cleanup
+	// (database pool, signal handling) always executes before os.Exit.
 	if err := run(); err != nil {
-		log.Fatal(err)
+		slog.Error("worker failed", "error", err)
+		os.Exit(1)
 	}
 }
 
@@ -36,6 +39,11 @@ func run() error {
 		return err
 	}
 
+	logger := logging.New(os.Stderr, cfg.Log)
+	// Also routes the standard log package and slog's top-level functions
+	// through the configured handler.
+	slog.SetDefault(logger)
+
 	startupCtx, startupCancel := context.WithTimeout(
 		context.Background(),
 		10*time.Second,
@@ -49,7 +57,7 @@ func run() error {
 	}
 	defer db.Close()
 
-	log.Println("Worker connected to PostgreSQL")
+	logger.Info("database connected")
 
 	monitorRepo := postgres.NewMonitorRepository(db)
 	resultRepo := postgres.NewProbeResultRepository(db)
@@ -68,7 +76,7 @@ func run() error {
 		cfg.Worker,
 		monitorRepo,
 		handler,
-		slog.Default(), // Replaced by a configured logger in M3.3.
+		logger,
 	)
 	if err != nil {
 		return fmt.Errorf("create worker: %w", err)
@@ -89,20 +97,21 @@ func run() error {
 		stop()
 	}()
 
-	log.Printf(
-		"Worker %s started (poll=%s, concurrency=%d, batch=%d, lease=%s, shutdown_timeout=%s)",
-		cfg.Worker.WorkerID,
-		cfg.Worker.PollInterval,
-		cfg.Worker.Concurrency,
-		cfg.Worker.BatchSize,
-		cfg.Worker.LeaseDuration,
-		cfg.Worker.ShutdownTimeout,
+	logger.Info(
+		"worker started",
+		"worker_id", cfg.Worker.WorkerID,
+		"poll_interval", cfg.Worker.PollInterval,
+		"concurrency", cfg.Worker.Concurrency,
+		"batch_size", cfg.Worker.BatchSize,
+		"lease_duration", cfg.Worker.LeaseDuration,
+		"shutdown_timeout", cfg.Worker.ShutdownTimeout,
+		"log_level", cfg.Log.Level.String(),
 	)
 
 	if err := monitorWorker.Run(ctx); err != nil {
 		return fmt.Errorf("worker stopped with error: %w", err)
 	}
 
-	log.Println("Worker stopped")
+	logger.Info("worker stopped", "worker_id", cfg.Worker.WorkerID)
 	return nil
 }

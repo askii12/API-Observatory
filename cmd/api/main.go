@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/askii12/api-observatory/internal/config"
+	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	httptransport "github.com/askii12/api-observatory/internal/transport/http"
 	"github.com/askii12/api-observatory/migrations"
@@ -21,10 +22,11 @@ import (
 const startupTimeout = 10 * time.Second
 
 func main() {
-	// log.Fatal skips deferred calls, so it is used only here: run() returns
-	// errors and its defers (database pool, signal handling) always execute.
+	// run returns errors instead of exiting, so its deferred cleanup
+	// (database pool, signal handling) always executes before os.Exit.
 	if err := run(); err != nil {
-		log.Fatal(err)
+		slog.Error("API failed", "error", err)
+		os.Exit(1)
 	}
 }
 
@@ -33,6 +35,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+
+	logger := logging.New(os.Stderr, cfg.Log)
+	// Also routes the standard log package and slog's top-level functions
+	// through the configured handler.
+	slog.SetDefault(logger)
 
 	// Cancelled on SIGINT/SIGTERM. Registered before startup, so a signal
 	// during connection or migrations also ends the process cleanly.
@@ -61,13 +68,13 @@ func run() error {
 	// the pool is closed only once in-flight requests have finished.
 	defer db.Close()
 
-	log.Println("Database connected")
+	logger.Info("database connected")
 
 	if err := migrations.Run(startupCtx, db); err != nil {
 		return fmt.Errorf("run database migrations: %w", err)
 	}
 
-	log.Println("Database migrations completed")
+	logger.Info("database migrations completed")
 
 	// Listening separately from serving reports errors such as a busy port
 	// before the API claims to be up.
@@ -76,15 +83,20 @@ func run() error {
 		return fmt.Errorf("listen on %s: %w", cfg.HTTP.Addr, err)
 	}
 
-	server := newHTTPServer(newRouter(db), cfg.HTTP)
+	handler := newRouter(db)
+	server := newHTTPServer(handler, cfg.HTTP, logger)
 
-	log.Printf("API Observatory listening on %s", listener.Addr())
+	logger.Info(
+		"API listening",
+		"addr", listener.Addr().String(),
+		"log_level", cfg.Log.Level.String(),
+	)
 
-	if err := serve(ctx, server, listener, cfg.HTTP.ShutdownTimeout); err != nil {
+	if err := serve(ctx, server, listener, cfg.HTTP.ShutdownTimeout, logger); err != nil {
 		return err
 	}
 
-	log.Println("API stopped")
+	logger.Info("API stopped")
 	return nil
 }
 
