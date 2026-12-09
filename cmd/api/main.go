@@ -116,34 +116,13 @@ func newRouter(db *sql.DB) http.Handler {
 		monitorRepo,
 		analyticsRepo,
 	)
+	healthHandler := httptransport.NewHealthHandler(db)
 
 	mux := http.NewServeMux()
 
 	// Health endpoints.
-	mux.HandleFunc("GET /healthz", func(
-		w http.ResponseWriter,
-		r *http.Request,
-	) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ok"}`))
-	})
-
-	mux.HandleFunc("GET /readyz", func(
-		w http.ResponseWriter,
-		r *http.Request,
-	) {
-		if err := db.PingContext(r.Context()); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready"}`))
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ready"}`))
-	})
+	mux.HandleFunc("GET /healthz", healthHandler.Live)
+	mux.HandleFunc("GET /readyz", healthHandler.Ready)
 
 	// Monitor endpoints.
 	mux.HandleFunc("POST /api/v1/monitors", monitorHandler.Create)

@@ -125,3 +125,7 @@ Each latency bucket contains sample count, average, minimum, maximum, and percen
 |---|---|---|
 | GET | `/healthz` | Liveness check |
 | GET | `/readyz` | Readiness check |
+
+- `/healthz` returns `200 {"status":"ok"}` while the process serves HTTP. It checks no dependencies on purpose: a failed liveness check makes an orchestrator restart the process, which would not fix an unavailable database.
+- `/readyz` returns `200 {"status":"ready"}` only if PostgreSQL answers a ping within 2 s, otherwise `503 {"status":"not_ready"}`. Failures are logged at warn level with the cause; the response never contains it. Use it to decide whether to route traffic to the instance.
+- Both are logged at debug level by the request logger.
