@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -66,6 +67,7 @@ func run() error {
 		config,
 		monitorRepo,
 		handler,
+		slog.Default(), // Replaced by a configured logger in M3.3.
 	)
 	if err != nil {
 		return fmt.Errorf("create worker: %w", err)

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -385,8 +386,8 @@ func TestMonitorRepositoryCompleteRejectsWrongWorker(t *testing.T) {
 	}
 
 	err = repo.Complete(ctx, monitor.ID, "worker-2")
-	if err == nil {
-		t.Fatal("expected error when completing another worker's monitor")
+	if !errors.Is(err, domain.ErrLeaseLost) {
+		t.Fatalf("Complete() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
 }
 
@@ -402,8 +403,8 @@ func TestMonitorRepositoryReleaseRejectsWrongWorker(t *testing.T) {
 	}
 
 	err = repo.Release(ctx, monitor.ID, "worker-2", time.Minute)
-	if err == nil {
-		t.Fatal("expected error when releasing another worker's monitor")
+	if !errors.Is(err, domain.ErrLeaseLost) {
+		t.Fatalf("Release() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
 }
 func TestMonitorRepositoryCompleteRejectsExpiredLease(t *testing.T) {
@@ -429,8 +430,8 @@ func TestMonitorRepositoryCompleteRejectsExpiredLease(t *testing.T) {
 	}
 
 	err = repo.Complete(ctx, monitor.ID, "worker-1")
-	if err == nil {
-		t.Fatal("expected error when completing monitor with expired lease")
+	if !errors.Is(err, domain.ErrLeaseLost) {
+		t.Fatalf("Complete() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
 }
 
@@ -457,7 +458,7 @@ func TestMonitorRepositoryReleaseRejectsExpiredLease(t *testing.T) {
 	}
 
 	err = repo.Release(ctx, monitor.ID, "worker-1", time.Minute)
-	if err == nil {
-		t.Fatal("expected error when releasing monitor with expired lease")
+	if !errors.Is(err, domain.ErrLeaseLost) {
+		t.Fatalf("Release() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
 }

@@ -331,9 +331,10 @@ func (r *MonitorRepository) Complete(
 
 	if affected == 0 {
 		return fmt.Errorf(
-			"monitor %s lease is not owned by worker %s",
+			"monitor %s, worker %s: %w",
 			monitorID,
 			workerID,
+			domain.ErrLeaseLost,
 		)
 	}
 
@@ -391,9 +392,10 @@ func (r *MonitorRepository) Release(
 
 	if affected == 0 {
 		return fmt.Errorf(
-			"monitor %s lease is not owned by worker %s",
+			"monitor %s, worker %s: %w",
 			monitorID,
 			workerID,
+			domain.ErrLeaseLost,
 		)
 	}
 

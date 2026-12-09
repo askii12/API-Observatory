@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -17,12 +18,15 @@ type Worker struct {
 	config    Config
 	scheduler domain.MonitorScheduler
 	handler   MonitorHandler
+	logger    *slog.Logger
 }
 
+// New creates a worker. A nil logger falls back to slog.Default().
 func New(
 	config Config,
 	scheduler domain.MonitorScheduler,
 	handler MonitorHandler,
+	logger *slog.Logger,
 ) (*Worker, error) {
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("validate worker config: %w", err)
@@ -36,25 +40,31 @@ func New(
 		return nil, errors.New("monitor handler must not be nil")
 	}
 
+	if logger == nil {
+		logger = slog.Default()
+	}
+
 	return &Worker{
 		config:    config,
 		scheduler: scheduler,
 		handler:   handler,
+		logger:    logger.With("worker_id", config.WorkerID),
 	}, nil
 }
 
 // Run polls for due monitors until the context is cancelled.
 // The first poll happens immediately.
+//
+// A failed poll (for example, PostgreSQL being temporarily unavailable) is
+// logged and retried on the next tick: a long-running worker must survive
+// transient errors instead of exiting. Run returns nil once ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) error {
 	ticker := time.NewTicker(w.config.PollInterval)
 	defer ticker.Stop()
 
 	for {
-		if err := w.poll(ctx); err != nil {
-			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-				return nil
-			}
-			return fmt.Errorf("worker poll: %w", err)
+		if err := w.poll(ctx); err != nil && ctx.Err() == nil {
+			w.logger.ErrorContext(ctx, "poll due monitors failed", "error", err)
 		}
 
 		select {
@@ -65,6 +75,8 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 }
 
+// poll claims due monitors and processes them. It returns an error only when
+// claiming fails; failures of individual monitors are logged by processBatch.
 func (w *Worker) poll(ctx context.Context) error {
 	// Never claim more monitors than we can process immediately.
 	limit := w.config.BatchSize
@@ -94,85 +106,101 @@ func (w *Worker) poll(ctx context.Context) error {
 		)
 	}
 
-	return w.processBatch(ctx, monitors)
+	w.processBatch(ctx, monitors)
+	return nil
 }
 
-func (w *Worker) processBatch(ctx context.Context, monitors []domain.Monitor) error {
+// processBatch processes claimed monitors concurrently and waits for all of
+// them. Failures are isolated per monitor: they are logged and never abort
+// the batch or the worker.
+func (w *Worker) processBatch(ctx context.Context, monitors []domain.Monitor) {
 	var wg sync.WaitGroup
-	errs := make(chan error, len(monitors))
 
 	for _, monitor := range monitors {
-		monitor := monitor
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-
-			handleErr := w.handler.Handle(ctx, monitor)
-
-			// Cleanup должен выполняться даже после отмены основного context.
-			cleanupCtx, cancel := context.WithTimeout(
-				context.WithoutCancel(ctx),
-				w.config.ShutdownTimeout,
-			)
-			defer cancel()
-
-			if handleErr != nil {
-				releaseErr := w.scheduler.Release(
-					cleanupCtx,
-					monitor.ID,
-					w.config.WorkerID,
-					w.config.PollInterval,
-				)
-
-				if releaseErr != nil {
-					releaseError := fmt.Errorf(
-						"release monitor %s: %w",
-						monitor.ID,
-						releaseErr,
-					)
-
-					// Если handler остановился из-за shutdown,
-					// не добавляем ожидаемую ошибку отмены.
-					if ctx.Err() != nil && errors.Is(handleErr, ctx.Err()) {
-						errs <- releaseError
-						return
-					}
-
-					errs <- errors.Join(
-						fmt.Errorf("handle monitor %s: %w", monitor.ID, handleErr),
-						releaseError,
-					)
-					return
-				}
-
-				// Handler отменён вместе с worker, lease успешно освобождён:
-				// это штатное завершение.
-				if ctx.Err() != nil && errors.Is(handleErr, ctx.Err()) {
-					return
-				}
-
-				errs <- fmt.Errorf("handle monitor %s: %w", monitor.ID, handleErr)
-				return
+		wg.Go(func() {
+			if err := w.processMonitor(ctx, monitor); err != nil {
+				w.logMonitorError(ctx, monitor, err)
 			}
-
-			if err := w.scheduler.Complete(
-				cleanupCtx,
-				monitor.ID,
-				w.config.WorkerID,
-			); err != nil {
-				errs <- fmt.Errorf("complete monitor %s: %w", monitor.ID, err)
-			}
-		}()
+		})
 	}
 
 	wg.Wait()
-	close(errs)
+}
 
-	var batchErrors []error
-	for err := range errs {
-		batchErrors = append(batchErrors, err)
+// processMonitor runs the handler for one claimed monitor and settles its
+// lease: Complete on success, Release with a retry after PollInterval on
+// failure.
+//
+// Lease cleanup runs on a context detached from ctx, so that on shutdown the
+// monitor is returned to the queue instead of staying leased until expiry.
+func (w *Worker) processMonitor(
+	ctx context.Context,
+	monitor domain.Monitor,
+) error {
+	handleErr := w.handler.Handle(ctx, monitor)
+
+	cleanupCtx, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx),
+		w.config.ShutdownTimeout,
+	)
+	defer cancel()
+
+	if handleErr == nil {
+		if err := w.scheduler.Complete(
+			cleanupCtx,
+			monitor.ID,
+			w.config.WorkerID,
+		); err != nil {
+			return fmt.Errorf("complete monitor: %w", err)
+		}
+
+		return nil
 	}
 
-	return errors.Join(batchErrors...)
+	// A handler interrupted by worker shutdown is expected, not a failure.
+	stoppedByShutdown := ctx.Err() != nil && errors.Is(handleErr, ctx.Err())
+
+	releaseErr := w.scheduler.Release(
+		cleanupCtx,
+		monitor.ID,
+		w.config.WorkerID,
+		w.config.PollInterval,
+	)
+
+	switch {
+	case releaseErr == nil && stoppedByShutdown:
+		return nil
+	case releaseErr == nil:
+		return fmt.Errorf("handle monitor: %w", handleErr)
+	case stoppedByShutdown:
+		return fmt.Errorf("release monitor: %w", releaseErr)
+	default:
+		return errors.Join(
+			fmt.Errorf("handle monitor: %w", handleErr),
+			fmt.Errorf("release monitor: %w", releaseErr),
+		)
+	}
+}
+
+// logMonitorError logs a per-monitor failure. A lost lease is logged as a
+// warning: the lease expired, another worker took the monitor over, or the
+// monitor was deleted while being probed. This attempt is void, but nothing
+// is wrong with the worker, and the monitor will be scheduled again.
+func (w *Worker) logMonitorError(
+	ctx context.Context,
+	monitor domain.Monitor,
+	err error,
+) {
+	level := slog.LevelError
+	if errors.Is(err, domain.ErrLeaseLost) {
+		level = slog.LevelWarn
+	}
+
+	w.logger.Log(
+		ctx,
+		level,
+		"process monitor failed",
+		"monitor_id", monitor.ID,
+		"error", err,
+	)
 }

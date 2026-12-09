@@ -1,8 +1,15 @@
 package worker
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,7 +112,7 @@ func TestNew(t *testing.T) {
 	}
 
 	t.Run("creates worker with valid dependencies", func(t *testing.T) {
-		worker, err := New(testConfig(), claimer, handler)
+		worker, err := New(testConfig(), claimer, handler, nil)
 
 		if err != nil {
 			t.Fatalf("New() error = %v", err)
@@ -117,7 +124,7 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects nil claimer", func(t *testing.T) {
-		_, err := New(testConfig(), nil, handler)
+		_, err := New(testConfig(), nil, handler, nil)
 
 		if err == nil {
 			t.Fatal("New() expected error for nil claimer")
@@ -125,7 +132,7 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects nil handler", func(t *testing.T) {
-		_, err := New(testConfig(), claimer, nil)
+		_, err := New(testConfig(), claimer, nil, nil)
 
 		if err == nil {
 			t.Fatal("New() expected error for nil handler")
@@ -136,7 +143,7 @@ func TestNew(t *testing.T) {
 		config := testConfig()
 		config.Concurrency = 0
 
-		_, err := New(config, claimer, handler)
+		_, err := New(config, claimer, handler, nil)
 
 		if err == nil {
 			t.Fatal("New() expected error for invalid config")
@@ -177,7 +184,7 @@ func TestPollPassesExpectedClaimParameters(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -213,7 +220,7 @@ func TestPollRespectsBatchSize(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -243,7 +250,7 @@ func TestPollReturnsClaimError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler)
+	worker, err := New(testConfig(), claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -293,7 +300,7 @@ func TestPollProcessesMonitorsConcurrently(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -354,7 +361,7 @@ func TestPollRejectsBatchLargerThanLimit(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -366,8 +373,10 @@ func TestPollRejectsBatchLargerThanLimit(t *testing.T) {
 	}
 }
 
-func TestPollReturnsHandlerErrors(t *testing.T) {
-	expectedErr := errors.New("probe failed")
+func TestPollIsolatesMonitorFailures(t *testing.T) {
+	var mu sync.Mutex
+	completed := map[string]bool{}
+	released := map[string]bool{}
 
 	claimer := &fakeClaimer{
 		claimFn: func(
@@ -381,23 +390,109 @@ func TestPollReturnsHandlerErrors(t *testing.T) {
 				{ID: "monitor-2"},
 			}, nil
 		},
-	}
-
-	handler := &fakeHandler{
-		handleFn: func(context.Context, domain.Monitor) error {
-			return expectedErr
+		completeFn: func(_ context.Context, monitorID, _ string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			completed[monitorID] = true
+			return nil
+		},
+		releaseFn: func(
+			_ context.Context,
+			monitorID string,
+			_ string,
+			_ time.Duration,
+		) error {
+			mu.Lock()
+			defer mu.Unlock()
+			released[monitorID] = true
+			return nil
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler)
+	handler := &fakeHandler{
+		handleFn: func(_ context.Context, monitor domain.Monitor) error {
+			if monitor.ID == "monitor-1" {
+				return errors.New("probe failed")
+			}
+			return nil
+		},
+	}
+
+	logger, logs := newTestLogger()
+
+	worker, err := New(testConfig(), claimer, handler, logger)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(context.Background())
+	if err := worker.poll(context.Background()); err != nil {
+		t.Fatalf("poll() error = %v, want nil: monitor failures must not fail the poll", err)
+	}
 
-	if !errors.Is(err, expectedErr) {
-		t.Fatalf("poll() error = %v, want wrapped %v", err, expectedErr)
+	if !released["monitor-1"] || completed["monitor-1"] {
+		t.Error("failed monitor-1 must be released, not completed")
+	}
+
+	if !completed["monitor-2"] || released["monitor-2"] {
+		t.Error("successful monitor-2 must be completed, not released")
+	}
+
+	records := logs()
+	if len(records) != 1 {
+		t.Fatalf("got %d log records, want 1: %v", len(records), records)
+	}
+
+	record := records[0]
+	if record["level"] != "ERROR" {
+		t.Errorf("level = %v, want ERROR", record["level"])
+	}
+	if record["monitor_id"] != "monitor-1" {
+		t.Errorf("monitor_id = %v, want monitor-1", record["monitor_id"])
+	}
+	if record["worker_id"] != "test-worker" {
+		t.Errorf("worker_id = %v, want test-worker", record["worker_id"])
+	}
+}
+
+func TestPollLogsLostLeaseAsWarning(t *testing.T) {
+	claimer := &fakeClaimer{
+		claimFn: func(
+			context.Context,
+			string,
+			int,
+			time.Duration,
+		) ([]domain.Monitor, error) {
+			return []domain.Monitor{{ID: "monitor-1"}}, nil
+		},
+		completeFn: func(context.Context, string, string) error {
+			return fmt.Errorf("monitor monitor-1: %w", domain.ErrLeaseLost)
+		},
+	}
+
+	handler := &fakeHandler{
+		handleFn: func(context.Context, domain.Monitor) error {
+			return nil
+		},
+	}
+
+	logger, logs := newTestLogger()
+
+	worker, err := New(testConfig(), claimer, handler, logger)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	if err := worker.poll(context.Background()); err != nil {
+		t.Fatalf("poll() error = %v, want nil", err)
+	}
+
+	records := logs()
+	if len(records) != 1 {
+		t.Fatalf("got %d log records, want 1: %v", len(records), records)
+	}
+
+	if records[0]["level"] != "WARN" {
+		t.Errorf("level = %v, want WARN", records[0]["level"])
 	}
 }
 
@@ -425,7 +520,7 @@ func TestRunPollsImmediately(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -479,7 +574,7 @@ func TestRunStopsWhenContextIsCancelled(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -504,8 +599,13 @@ func TestRunStopsWhenContextIsCancelled(t *testing.T) {
 	}
 }
 
-func TestRunReturnsClaimError(t *testing.T) {
-	expectedErr := errors.New("database unavailable")
+func TestRunContinuesAfterClaimError(t *testing.T) {
+	config := testConfig()
+	config.PollInterval = 10 * time.Millisecond
+
+	// The first claim fails (e.g. PostgreSQL restarting), the next ones succeed.
+	var calls atomic.Int32
+	recovered := make(chan struct{})
 
 	claimer := &fakeClaimer{
 		claimFn: func(
@@ -514,7 +614,13 @@ func TestRunReturnsClaimError(t *testing.T) {
 			int,
 			time.Duration,
 		) ([]domain.Monitor, error) {
-			return nil, expectedErr
+			switch calls.Add(1) {
+			case 1:
+				return nil, errors.New("database unavailable")
+			case 2:
+				close(recovered)
+			}
+			return nil, nil
 		},
 	}
 
@@ -524,15 +630,43 @@ func TestRunReturnsClaimError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler)
+	logger, logs := newTestLogger()
+
+	worker, err := New(config, claimer, handler, logger)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.Run(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	if !errors.Is(err, expectedErr) {
-		t.Fatalf("Run() error = %v, want wrapped %v", err, expectedErr)
+	done := make(chan error, 1)
+	go func() {
+		done <- worker.Run(ctx)
+	}()
+
+	select {
+	case <-recovered:
+	case err := <-done:
+		t.Fatalf("Run() exited after a claim error: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not poll again after a claim error")
+	}
+
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not stop after cancellation")
+	}
+
+	records := logs()
+	if len(records) != 1 || records[0]["level"] != "ERROR" {
+		t.Fatalf("want exactly one ERROR record for the failed poll, got %v", records)
 	}
 }
 
@@ -574,7 +708,7 @@ func TestPollCompletesMonitorAfterSuccessfulHandle(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler)
+	worker, err := New(testConfig(), claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -638,15 +772,15 @@ func TestPollReleasesMonitorAfterHandlerError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(context.Background())
+	err = worker.processMonitor(context.Background(), domain.Monitor{ID: "monitor-1"})
 
 	if !errors.Is(err, expectedErr) {
-		t.Fatalf("poll() error = %v, want %v", err, expectedErr)
+		t.Fatalf("processMonitor() error = %v, want %v", err, expectedErr)
 	}
 
 	if !released {
@@ -720,7 +854,7 @@ func TestPollReleasesMonitorAfterContextCancellation(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler)
+	worker, err := New(config, claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -736,18 +870,10 @@ func TestPollReleasesMonitorAfterContextCancellation(t *testing.T) {
 	}
 }
 
-func TestPollReturnsCompleteError(t *testing.T) {
+func TestProcessMonitorReturnsCompleteError(t *testing.T) {
 	expectedErr := errors.New("complete failed")
 
 	claimer := &fakeClaimer{
-		claimFn: func(
-			context.Context,
-			string,
-			int,
-			time.Duration,
-		) ([]domain.Monitor, error) {
-			return []domain.Monitor{{ID: "monitor-1"}}, nil
-		},
 		completeFn: func(
 			context.Context,
 			string,
@@ -763,31 +889,23 @@ func TestPollReturnsCompleteError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler)
+	worker, err := New(testConfig(), claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(context.Background())
+	err = worker.processMonitor(context.Background(), domain.Monitor{ID: "monitor-1"})
 
 	if !errors.Is(err, expectedErr) {
-		t.Fatalf("poll() error = %v, want %v", err, expectedErr)
+		t.Fatalf("processMonitor() error = %v, want %v", err, expectedErr)
 	}
 }
 
-func TestPollReturnsReleaseError(t *testing.T) {
+func TestProcessMonitorReturnsReleaseError(t *testing.T) {
 	handlerErr := errors.New("probe failed")
 	releaseErr := errors.New("release failed")
 
 	claimer := &fakeClaimer{
-		claimFn: func(
-			context.Context,
-			string,
-			int,
-			time.Duration,
-		) ([]domain.Monitor, error) {
-			return []domain.Monitor{{ID: "monitor-1"}}, nil
-		},
 		releaseFn: func(
 			context.Context,
 			string,
@@ -804,41 +922,29 @@ func TestPollReturnsReleaseError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler)
+	worker, err := New(testConfig(), claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(context.Background())
+	err = worker.processMonitor(context.Background(), domain.Monitor{ID: "monitor-1"})
 
 	if !errors.Is(err, handlerErr) {
-		t.Errorf("poll() error = %v, want handler error %v", err, handlerErr)
+		t.Errorf("processMonitor() error = %v, want handler error %v", err, handlerErr)
 	}
 
 	if !errors.Is(err, releaseErr) {
-		t.Errorf("poll() error = %v, want release error %v", err, releaseErr)
+		t.Errorf("processMonitor() error = %v, want release error %v", err, releaseErr)
 	}
 }
 
-func TestPollReturnsReleaseErrorAfterContextCancellation(t *testing.T) {
+func TestProcessMonitorReturnsReleaseErrorAfterContextCancellation(t *testing.T) {
 	releaseErr := errors.New("database unavailable during shutdown")
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	cancel()
 
 	claimer := &fakeClaimer{
-		claimFn: func(
-			context.Context,
-			string,
-			int,
-			time.Duration,
-		) ([]domain.Monitor, error) {
-			cancel()
-
-			return []domain.Monitor{
-				{ID: "monitor-1"},
-			}, nil
-		},
 		releaseFn: func(
 			context.Context,
 			string,
@@ -858,18 +964,67 @@ func TestPollReturnsReleaseErrorAfterContextCancellation(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler)
+	worker, err := New(testConfig(), claimer, handler, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(ctx)
+	err = worker.processMonitor(ctx, domain.Monitor{ID: "monitor-1"})
 
 	if !errors.Is(err, releaseErr) {
 		t.Fatalf(
-			"poll() error = %v, want release error %v",
+			"processMonitor() error = %v, want release error %v",
 			err,
 			releaseErr,
 		)
+	}
+
+	// The expected shutdown cancellation must not be reported as a failure.
+	if errors.Is(err, context.Canceled) {
+		t.Errorf("processMonitor() error = %v, must not include context.Canceled", err)
+	}
+}
+
+// syncBuffer is a goroutine-safe io.Writer: worker goroutines log concurrently.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// newTestLogger returns a JSON logger and a function that decodes everything
+// logged so far into one map per record.
+func newTestLogger() (*slog.Logger, func() []map[string]any) {
+	buf := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(buf, nil))
+
+	return logger, func() []map[string]any {
+		var records []map[string]any
+
+		for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+			if line == "" {
+				continue
+			}
+
+			var record map[string]any
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				panic(fmt.Sprintf("decode log record %q: %v", line, err))
+			}
+
+			records = append(records, record)
+		}
+
+		return records
 	}
 }
