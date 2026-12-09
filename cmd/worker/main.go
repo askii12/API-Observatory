@@ -80,6 +80,14 @@ func run() error {
 	)
 	defer stop()
 
+	// After the first signal, restore default signal handling: a second
+	// Ctrl+C terminates the process immediately instead of waiting for
+	// in-flight probes.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+
 	log.Printf(
 		"Worker %s started (poll=%s, concurrency=%d, batch=%d)",
 		workerID,

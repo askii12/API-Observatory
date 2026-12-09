@@ -52,18 +52,30 @@ func New(
 	}, nil
 }
 
+// cleanupTimeout bounds Complete and Release. They are single-row updates,
+// so they get their own short deadline, independent of any cancellation.
+const cleanupTimeout = 5 * time.Second
+
 // Run polls for due monitors until the context is cancelled.
 // The first poll happens immediately.
 //
 // A failed poll (for example, PostgreSQL being temporarily unavailable) is
 // logged and retried on the next tick: a long-running worker must survive
-// transient errors instead of exiting. Run returns nil once ctx is cancelled.
+// transient errors instead of exiting.
+//
+// Shutdown is graceful: once ctx is cancelled, no new monitors are claimed,
+// and in-flight probes get up to ShutdownTimeout to finish and save their
+// results. Probes still running after that are cancelled and their leases
+// released. Run returns nil after shutdown.
 func (w *Worker) Run(ctx context.Context) error {
+	workCtx, stopWork := w.drainContext(ctx)
+	defer stopWork()
+
 	ticker := time.NewTicker(w.config.PollInterval)
 	defer ticker.Stop()
 
 	for {
-		if err := w.poll(ctx); err != nil && ctx.Err() == nil {
+		if err := w.poll(ctx, workCtx); err != nil && ctx.Err() == nil {
 			w.logger.ErrorContext(ctx, "poll due monitors failed", "error", err)
 		}
 
@@ -75,9 +87,55 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 }
 
-// poll claims due monitors and processes them. It returns an error only when
-// claiming fails; failures of individual monitors are logged by processBatch.
-func (w *Worker) poll(ctx context.Context) error {
+// drainContext returns the context probes run on. Unlike ctx, it is not
+// cancelled when shutdown starts, but ShutdownTimeout later, so in-flight
+// probes can finish.
+//
+// The returned stop function cancels the context and waits for the watcher
+// goroutine to exit, so nothing outlives Run.
+func (w *Worker) drainContext(
+	ctx context.Context,
+) (context.Context, func()) {
+	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+	watcherDone := make(chan struct{})
+
+	go func() {
+		defer close(watcherDone)
+
+		select {
+		case <-ctx.Done():
+		case <-workCtx.Done():
+			return // Run returned without a shutdown signal.
+		}
+
+		w.logger.Info(
+			"shutdown requested, waiting for in-flight probes",
+			"timeout", w.config.ShutdownTimeout,
+		)
+
+		timer := time.NewTimer(w.config.ShutdownTimeout)
+		defer timer.Stop()
+
+		select {
+		case <-timer.C:
+			w.logger.Warn("shutdown timeout exceeded, cancelling in-flight probes")
+			cancelWork()
+		case <-workCtx.Done():
+			// Run returned: all in-flight probes have finished.
+		}
+	}()
+
+	return workCtx, func() {
+		cancelWork()
+		<-watcherDone
+	}
+}
+
+// poll claims due monitors and processes them. Claiming uses claimCtx, so no
+// monitors are claimed once shutdown starts; probes run on workCtx (see
+// drainContext). poll returns an error only when claiming fails; failures of
+// individual monitors are logged by processBatch.
+func (w *Worker) poll(claimCtx, workCtx context.Context) error {
 	// Never claim more monitors than we can process immediately.
 	limit := w.config.BatchSize
 	if limit > w.config.Concurrency {
@@ -85,7 +143,7 @@ func (w *Worker) poll(ctx context.Context) error {
 	}
 
 	monitors, err := w.scheduler.ClaimDue(
-		ctx,
+		claimCtx,
 		w.config.WorkerID,
 		limit,
 		w.config.LeaseDuration,
@@ -106,7 +164,7 @@ func (w *Worker) poll(ctx context.Context) error {
 		)
 	}
 
-	w.processBatch(ctx, monitors)
+	w.processBatch(workCtx, monitors)
 	return nil
 }
 
@@ -131,8 +189,9 @@ func (w *Worker) processBatch(ctx context.Context, monitors []domain.Monitor) {
 // lease: Complete on success, Release with a retry after PollInterval on
 // failure.
 //
-// Lease cleanup runs on a context detached from ctx, so that on shutdown the
-// monitor is returned to the queue instead of staying leased until expiry.
+// Lease cleanup runs on a context detached from ctx, so that a probe cancelled
+// by shutdown still returns its monitor to the queue instead of leaving it
+// leased until expiry.
 func (w *Worker) processMonitor(
 	ctx context.Context,
 	monitor domain.Monitor,
@@ -141,7 +200,7 @@ func (w *Worker) processMonitor(
 
 	cleanupCtx, cancel := context.WithTimeout(
 		context.WithoutCancel(ctx),
-		w.config.ShutdownTimeout,
+		cleanupTimeout,
 	)
 	defer cancel()
 

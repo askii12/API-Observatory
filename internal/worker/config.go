@@ -6,11 +6,14 @@ import (
 )
 
 type Config struct {
-	WorkerID        string
-	PollInterval    time.Duration
-	BatchSize       int
-	Concurrency     int
-	LeaseDuration   time.Duration
+	WorkerID      string
+	PollInterval  time.Duration
+	BatchSize     int
+	Concurrency   int
+	LeaseDuration time.Duration
+
+	// ShutdownTimeout is how long in-flight probes may keep running after
+	// shutdown starts. Probes still running after that are cancelled.
 	ShutdownTimeout time.Duration
 }
 

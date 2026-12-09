@@ -189,7 +189,7 @@ func TestPollPassesExpectedClaimParameters(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	if err := worker.poll(context.Background()); err != nil {
+	if err := worker.poll(context.Background(), context.Background()); err != nil {
 		t.Fatalf("poll() error = %v", err)
 	}
 }
@@ -225,7 +225,7 @@ func TestPollRespectsBatchSize(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	if err := worker.poll(context.Background()); err != nil {
+	if err := worker.poll(context.Background(), context.Background()); err != nil {
 		t.Fatalf("poll() error = %v", err)
 	}
 }
@@ -255,7 +255,7 @@ func TestPollReturnsClaimError(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(context.Background())
+	err = worker.poll(context.Background(), context.Background())
 
 	if !errors.Is(err, expectedErr) {
 		t.Fatalf("poll() error = %v, want wrapped %v", err, expectedErr)
@@ -308,7 +308,7 @@ func TestPollProcessesMonitorsConcurrently(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- worker.poll(context.Background())
+		done <- worker.poll(context.Background(), context.Background())
 	}()
 
 	// All three monitors should start before any is released.
@@ -366,7 +366,7 @@ func TestPollRejectsBatchLargerThanLimit(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(context.Background())
+	err = worker.poll(context.Background(), context.Background())
 
 	if err == nil {
 		t.Fatal("poll() expected error for oversized batch")
@@ -425,7 +425,7 @@ func TestPollIsolatesMonitorFailures(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	if err := worker.poll(context.Background()); err != nil {
+	if err := worker.poll(context.Background(), context.Background()); err != nil {
 		t.Fatalf("poll() error = %v, want nil: monitor failures must not fail the poll", err)
 	}
 
@@ -482,7 +482,7 @@ func TestPollLogsLostLeaseAsWarning(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	if err := worker.poll(context.Background()); err != nil {
+	if err := worker.poll(context.Background(), context.Background()); err != nil {
 		t.Fatalf("poll() error = %v, want nil", err)
 	}
 
@@ -664,9 +664,172 @@ func TestRunContinuesAfterClaimError(t *testing.T) {
 		t.Fatal("worker did not stop after cancellation")
 	}
 
-	records := logs()
-	if len(records) != 1 || records[0]["level"] != "ERROR" {
-		t.Fatalf("want exactly one ERROR record for the failed poll, got %v", records)
+	if errorRecords := withLevel(logs(), "ERROR"); len(errorRecords) != 1 {
+		t.Fatalf("want exactly one ERROR record for the failed poll, got %v", errorRecords)
+	}
+}
+
+func TestRunDrainsInFlightProbeOnShutdown(t *testing.T) {
+	config := testConfig()
+	config.PollInterval = time.Hour
+	config.ShutdownTimeout = testWait
+
+	var claims atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	completed := make(chan struct{})
+
+	claimer := &fakeClaimer{
+		claimFn: func(
+			context.Context,
+			string,
+			int,
+			time.Duration,
+		) ([]domain.Monitor, error) {
+			if claims.Add(1) > 1 {
+				return nil, nil
+			}
+			return []domain.Monitor{{ID: "monitor-1"}}, nil
+		},
+		completeFn: func(context.Context, string, string) error {
+			close(completed)
+			return nil
+		},
+		releaseFn: func(context.Context, string, string, time.Duration) error {
+			t.Error("Release called: the probe should have been allowed to finish")
+			return nil
+		},
+	}
+
+	handler := &fakeHandler{
+		handleFn: func(ctx context.Context, _ domain.Monitor) error {
+			close(started)
+			<-release
+
+			// The probe must still be able to save its result.
+			return ctx.Err()
+		},
+	}
+
+	worker, err := New(config, claimer, handler, nil)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- worker.Run(ctx)
+	}()
+
+	<-started
+	cancel()
+
+	// Shutdown has started, but the in-flight probe is still running.
+	select {
+	case err := <-done:
+		t.Fatalf("Run() returned %v before the in-flight probe finished", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(release)
+
+	select {
+	case <-completed:
+	case <-time.After(testWait):
+		t.Fatal("monitor was not completed after the probe finished")
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v, want nil", err)
+		}
+	case <-time.After(testWait):
+		t.Fatal("Run() did not return after draining")
+	}
+
+	if got := claims.Load(); got != 1 {
+		t.Errorf("ClaimDue called %d times, want 1: no claims after shutdown", got)
+	}
+}
+
+func TestRunCancelsProbesAfterShutdownTimeout(t *testing.T) {
+	config := testConfig()
+	config.PollInterval = time.Hour
+	config.ShutdownTimeout = 50 * time.Millisecond
+
+	started := make(chan struct{})
+	released := make(chan struct{})
+
+	claimer := &fakeClaimer{
+		claimFn: func(
+			context.Context,
+			string,
+			int,
+			time.Duration,
+		) ([]domain.Monitor, error) {
+			return []domain.Monitor{{ID: "monitor-1"}}, nil
+		},
+		releaseFn: func(ctx context.Context, _ string, _ string, _ time.Duration) error {
+			if ctx.Err() != nil {
+				t.Errorf("Release context is cancelled: %v", ctx.Err())
+			}
+			close(released)
+			return nil
+		},
+	}
+
+	handler := &fakeHandler{
+		handleFn: func(ctx context.Context, _ domain.Monitor) error {
+			close(started)
+			<-ctx.Done() // A probe that would hang without cancellation.
+			return ctx.Err()
+		},
+	}
+
+	logger, logs := newTestLogger()
+
+	worker, err := New(config, claimer, handler, logger)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- worker.Run(ctx)
+	}()
+
+	<-started
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v, want nil", err)
+		}
+	case <-time.After(testWait):
+		t.Fatal("Run() did not return after the shutdown timeout")
+	}
+
+	select {
+	case <-released:
+	default:
+		t.Fatal("lease of the cancelled probe was not released")
+	}
+
+	if warnings := withLevel(logs(), "WARN"); len(warnings) != 1 {
+		t.Errorf("want one WARN record about the shutdown timeout, got %v", warnings)
+	}
+
+	// The probe cancelled by shutdown is not an error of the monitor.
+	if errorRecords := withLevel(logs(), "ERROR"); len(errorRecords) != 0 {
+		t.Errorf("want no ERROR records, got %v", errorRecords)
 	}
 }
 
@@ -713,7 +876,7 @@ func TestPollCompletesMonitorAfterSuccessfulHandle(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	if err := worker.poll(context.Background()); err != nil {
+	if err := worker.poll(context.Background(), context.Background()); err != nil {
 		t.Fatalf("poll() error = %v", err)
 	}
 
@@ -859,7 +1022,7 @@ func TestPollReleasesMonitorAfterContextCancellation(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	err = worker.poll(ctx)
+	err = worker.poll(ctx, ctx)
 
 	if err != nil {
 		t.Fatalf("poll() error = %v, want nil after cancellation", err)
@@ -1027,4 +1190,19 @@ func newTestLogger() (*slog.Logger, func() []map[string]any) {
 
 		return records
 	}
+}
+
+const testWait = 2 * time.Second
+
+// withLevel returns the log records with the given level ("INFO", "WARN"...).
+func withLevel(records []map[string]any, level string) []map[string]any {
+	var matched []map[string]any
+
+	for _, record := range records {
+		if record["level"] == level {
+			matched = append(matched, record)
+		}
+	}
+
+	return matched
 }
