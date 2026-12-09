@@ -91,6 +91,18 @@ make infra-up  # start local infrastructure
 make infra-down
 ```
 
+### Integration tests
+
+PostgreSQL integration tests are skipped unless `TEST_DATABASE_URL` is set. They truncate tables, so point it at a dedicated test database, never at a database with real data. With the Compose PostgreSQL running, create it once and run the tests (PowerShell):
+
+```powershell
+docker exec api-observatory-postgres createdb -U observatory observatory_test
+$env:TEST_DATABASE_URL = "postgres://observatory:observatory_dev@localhost:5432/observatory_test?sslmode=disable"
+go test -count=1 ./...
+```
+
+They cover the repositories, analytics queries, lease claiming (including concurrent workers) and the worker end to end. All database tests live in `internal/storage/postgres`, because `go test ./...` runs packages in parallel and they share one database.
+
 ## Engineering principles
 
 1. Keep domain logic independent from HTTP and database implementations.

@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -460,5 +462,70 @@ func TestMonitorRepositoryReleaseRejectsExpiredLease(t *testing.T) {
 	err = repo.Release(ctx, monitor.ID, "worker-1", time.Minute)
 	if !errors.Is(err, domain.ErrLeaseLost) {
 		t.Fatalf("Release() error = %v, want %v", err, domain.ErrLeaseLost)
+	}
+}
+
+// Several workers claiming at the same moment must never receive the same
+// monitor: FOR UPDATE SKIP LOCKED plus the lease make claims exclusive.
+func TestMonitorRepositoryClaimDueConcurrentWorkersNeverShareMonitor(t *testing.T) {
+	_, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	const (
+		monitorCount = 30
+		workerCount  = 6
+		batchSize    = 4
+	)
+
+	for i := range monitorCount {
+		createClaimTestMonitor(t, repo, fmt.Sprintf("Concurrent monitor %d", i), true)
+	}
+
+	start := make(chan struct{})
+	claimed := make([][]string, workerCount)
+	errs := make(chan error, workerCount)
+
+	var wg sync.WaitGroup
+	for w := range workerCount {
+		wg.Go(func() {
+			<-start
+
+			workerID := fmt.Sprintf("worker-%d", w)
+			for {
+				batch, err := repo.ClaimDue(ctx, workerID, batchSize, time.Minute)
+				if err != nil {
+					errs <- fmt.Errorf("%s: %w", workerID, err)
+					return
+				}
+				if len(batch) == 0 {
+					return
+				}
+				for _, monitor := range batch {
+					claimed[w] = append(claimed[w], monitor.ID)
+				}
+			}
+		})
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("claim failed: %v", err)
+	}
+
+	owners := map[string]int{}
+	for w, ids := range claimed {
+		for _, id := range ids {
+			if previous, seen := owners[id]; seen {
+				t.Errorf("monitor %s claimed by worker-%d and worker-%d", id, previous, w)
+			}
+			owners[id] = w
+		}
+	}
+
+	if len(owners) != monitorCount {
+		t.Errorf("claimed %d distinct monitors, want %d", len(owners), monitorCount)
 	}
 }
