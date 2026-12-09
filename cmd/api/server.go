@@ -8,26 +8,17 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/askii12/api-observatory/internal/config"
 )
 
-// HTTP server limits. They move to centralized configuration in M3.2.
-const (
-	readHeaderTimeout = 5 * time.Second
-	readTimeout       = 15 * time.Second
-	// writeTimeout bounds the whole handler, so it must cover the slowest
-	// endpoint: analytics over the maximum 7-day range.
-	writeTimeout    = 30 * time.Second
-	idleTimeout     = 60 * time.Second
-	shutdownTimeout = 15 * time.Second
-)
-
-func newHTTPServer(handler http.Handler) *http.Server {
+func newHTTPServer(handler http.Handler, cfg config.HTTPServer) *http.Server {
 	return &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: readHeaderTimeout,
-		ReadTimeout:       readTimeout,
-		WriteTimeout:      writeTimeout,
-		IdleTimeout:       idleTimeout,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
 	}
 }
 

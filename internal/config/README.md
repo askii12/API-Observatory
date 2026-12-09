@@ -1,3 +1,41 @@
 # Config
 
-Centralize environment-based configuration and validation here. Never commit secrets.
+Loads and validates configuration of `cmd/api` and `cmd/worker` from environment variables. This package is the only place that reads them.
+
+- An empty variable is treated as unset and gets its default.
+- Durations use Go syntax: `500ms`, `30s`, `1m`. Durations and counts must be positive.
+- All invalid variables are reported together at startup, and the process exits.
+- Values of required variables (`DATABASE_URL`) are never included in error messages, because they may contain credentials.
+- Worker defaults come from `worker.DefaultConfig`, and the loaded values are checked by `worker.Config.Validate`.
+
+Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only local development values.
+
+## Shared
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | required | PostgreSQL connection string |
+
+## API (`cmd/api`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `HTTP_ADDR` | `:8080` | Listen address |
+| `HTTP_READ_HEADER_TIMEOUT` | `5s` | Time to read request headers |
+| `HTTP_READ_TIMEOUT` | `15s` | Time to read the whole request |
+| `HTTP_WRITE_TIMEOUT` | `30s` | Time for the handler to write the response; must cover the slowest analytics query |
+| `HTTP_IDLE_TIMEOUT` | `60s` | Keep-alive idle connection lifetime |
+| `HTTP_SHUTDOWN_TIMEOUT` | `15s` | Time in-flight requests may run after SIGINT/SIGTERM |
+
+## Worker (`cmd/worker`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `WORKER_ID` | `<hostname>-<pid>` | Lease owner identity; must be unique per running worker |
+| `WORKER_POLL_INTERVAL` | `5s` | Delay between polls; also the retry delay after a failed probe |
+| `WORKER_BATCH_SIZE` | `20` | Maximum monitors claimed per poll (capped by concurrency) |
+| `WORKER_CONCURRENCY` | `5` | Maximum probes running at once |
+| `WORKER_LEASE_DURATION` | `60s` | Lease length; must exceed the longest probe (monitor timeout up to 30s) plus result persistence |
+| `WORKER_SHUTDOWN_TIMEOUT` | `30s` | Time in-flight probes may run after SIGINT/SIGTERM |
+
+`WORKER_CONCURRENCY` should stay below the database pool size (currently 10 connections), since each probe writes its result.

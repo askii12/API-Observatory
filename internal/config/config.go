@@ -1,0 +1,163 @@
+// Package config loads and validates process configuration from environment
+// variables. It is the only place that reads them.
+//
+// Loaders take a getenv function instead of calling os.Getenv directly, so
+// tests do not depend on the environment of the machine running them. An
+// empty value is treated the same as an unset variable.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/askii12/api-observatory/internal/worker"
+)
+
+// API is the configuration of cmd/api.
+type API struct {
+	DatabaseURL string
+	HTTP        HTTPServer
+}
+
+// HTTPServer holds the HTTP listener address and server timeouts.
+type HTTPServer struct {
+	Addr              string
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	// WriteTimeout bounds the whole handler, so it must cover the slowest
+	// endpoint: analytics over the maximum 7-day range.
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
+	// ShutdownTimeout is how long in-flight requests may run after shutdown
+	// starts.
+	ShutdownTimeout time.Duration
+}
+
+// Worker is the configuration of cmd/worker.
+type Worker struct {
+	DatabaseURL string
+	Worker      worker.Config
+}
+
+// LoadAPI reads the API configuration. All invalid variables are reported
+// together, so a misconfigured deployment can be fixed in one pass.
+func LoadAPI(getenv func(string) string) (API, error) {
+	l := loader{getenv: getenv}
+
+	cfg := API{
+		DatabaseURL: l.required("DATABASE_URL"),
+		HTTP: HTTPServer{
+			Addr:              l.string("HTTP_ADDR", ":8080"),
+			ReadHeaderTimeout: l.duration("HTTP_READ_HEADER_TIMEOUT", 5*time.Second),
+			ReadTimeout:       l.duration("HTTP_READ_TIMEOUT", 15*time.Second),
+			WriteTimeout:      l.duration("HTTP_WRITE_TIMEOUT", 30*time.Second),
+			IdleTimeout:       l.duration("HTTP_IDLE_TIMEOUT", 60*time.Second),
+			ShutdownTimeout:   l.duration("HTTP_SHUTDOWN_TIMEOUT", 15*time.Second),
+		},
+	}
+
+	if err := l.err(); err != nil {
+		return API{}, fmt.Errorf("invalid API configuration: %w", err)
+	}
+
+	return cfg, nil
+}
+
+// LoadWorker reads the worker configuration. Defaults come from
+// worker.DefaultConfig and the result is checked by worker.Config.Validate,
+// so the worker package stays the single source of its own rules.
+// defaultWorkerID is used when WORKER_ID is not set.
+func LoadWorker(
+	getenv func(string) string,
+	defaultWorkerID string,
+) (Worker, error) {
+	l := loader{getenv: getenv}
+
+	defaults := worker.DefaultConfig(defaultWorkerID)
+
+	cfg := Worker{
+		DatabaseURL: l.required("DATABASE_URL"),
+		Worker: worker.Config{
+			WorkerID:        l.string("WORKER_ID", defaults.WorkerID),
+			PollInterval:    l.duration("WORKER_POLL_INTERVAL", defaults.PollInterval),
+			BatchSize:       l.positiveInt("WORKER_BATCH_SIZE", defaults.BatchSize),
+			Concurrency:     l.positiveInt("WORKER_CONCURRENCY", defaults.Concurrency),
+			LeaseDuration:   l.duration("WORKER_LEASE_DURATION", defaults.LeaseDuration),
+			ShutdownTimeout: l.duration("WORKER_SHUTDOWN_TIMEOUT", defaults.ShutdownTimeout),
+		},
+	}
+
+	// Invalid variables fall back to their defaults, so Validate can run in
+	// any case and its findings are reported together with the parse errors.
+	if err := errors.Join(l.err(), cfg.Worker.Validate()); err != nil {
+		return Worker{}, fmt.Errorf("invalid worker configuration: %w", err)
+	}
+
+	return cfg, nil
+}
+
+// loader reads variables and collects every problem instead of stopping at
+// the first one.
+type loader struct {
+	getenv func(string) string
+	errs   []error
+}
+
+func (l *loader) err() error {
+	return errors.Join(l.errs...)
+}
+
+func (l *loader) fail(key string, format string, args ...any) {
+	l.errs = append(l.errs, fmt.Errorf("%s: %s", key, fmt.Sprintf(format, args...)))
+}
+
+func (l *loader) string(key, fallback string) string {
+	if value := l.getenv(key); value != "" {
+		return value
+	}
+
+	return fallback
+}
+
+// required reads a variable that has no default. Its value is never included
+// in errors: required variables such as DATABASE_URL may contain secrets.
+func (l *loader) required(key string) string {
+	value := l.getenv(key)
+	if value == "" {
+		l.fail(key, "is required")
+	}
+
+	return value
+}
+
+func (l *loader) duration(key string, fallback time.Duration) time.Duration {
+	value := l.getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed <= 0 {
+		l.fail(key, "must be a positive duration such as 30s or 1m, got %q", value)
+		return fallback
+	}
+
+	return parsed
+}
+
+func (l *loader) positiveInt(key string, fallback int) int {
+	value := l.getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		l.fail(key, "must be a positive integer, got %q", value)
+		return fallback
+	}
+
+	return parsed
+}

@@ -71,10 +71,14 @@ api-observatory/
 
 Requirements: Go (version declared in `go.mod`), Git, Docker Desktop with Compose.
 
-1. Copy `.env.example` to `.env` and review values.
-2. Start dependencies: `docker compose up -d postgres`.
-3. Run the API: `go run ./cmd/api`.
-4. Check `http://localhost:8080/healthz`.
+1. Start dependencies: `docker compose up -d postgres`.
+2. Set `DATABASE_URL` in your shell. The processes read environment variables only; `.env` files are not loaded automatically. PowerShell:
+   `$env:DATABASE_URL = "postgres://observatory:observatory_dev@localhost:5432/observatory?sslmode=disable"`
+3. Run the API: `go run ./cmd/api` (applies migrations on startup).
+4. Run the worker in another shell: `go run ./cmd/worker`.
+5. Check `http://localhost:8080/healthz`.
+
+All variables, defaults and validation rules: [internal/config/README.md](internal/config/README.md). `.env.example` lists them as a template.
 
 ## Development commands
 

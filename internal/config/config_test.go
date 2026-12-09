@@ -1,0 +1,207 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/askii12/api-observatory/internal/worker"
+)
+
+const testDSN = "postgres://user:s3cret@localhost:5432/db"
+
+// env returns a getenv function backed by a map, isolated from the real
+// process environment.
+func env(values map[string]string) func(string) string {
+	return func(key string) string {
+		return values[key]
+	}
+}
+
+func TestLoadAPIDefaults(t *testing.T) {
+	cfg, err := LoadAPI(env(map[string]string{"DATABASE_URL": testDSN}))
+	if err != nil {
+		t.Fatalf("LoadAPI() error = %v", err)
+	}
+
+	want := API{
+		DatabaseURL: testDSN,
+		HTTP: HTTPServer{
+			Addr:              ":8080",
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			ShutdownTimeout:   15 * time.Second,
+		},
+	}
+
+	if cfg != want {
+		t.Fatalf("LoadAPI() = %+v, want %+v", cfg, want)
+	}
+}
+
+func TestLoadAPIOverrides(t *testing.T) {
+	cfg, err := LoadAPI(env(map[string]string{
+		"DATABASE_URL":             testDSN,
+		"HTTP_ADDR":                "127.0.0.1:9000",
+		"HTTP_READ_HEADER_TIMEOUT": "2s",
+		"HTTP_READ_TIMEOUT":        "10s",
+		"HTTP_WRITE_TIMEOUT":       "1m",
+		"HTTP_IDLE_TIMEOUT":        "2m",
+		"HTTP_SHUTDOWN_TIMEOUT":    "500ms",
+	}))
+	if err != nil {
+		t.Fatalf("LoadAPI() error = %v", err)
+	}
+
+	want := HTTPServer{
+		Addr:              "127.0.0.1:9000",
+		ReadHeaderTimeout: 2 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		ShutdownTimeout:   500 * time.Millisecond,
+	}
+
+	if cfg.HTTP != want {
+		t.Fatalf("LoadAPI().HTTP = %+v, want %+v", cfg.HTTP, want)
+	}
+}
+
+func TestLoadAPIRequiresDatabaseURL(t *testing.T) {
+	_, err := LoadAPI(env(nil))
+
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL: is required") {
+		t.Fatalf("LoadAPI() error = %v, want DATABASE_URL is required", err)
+	}
+}
+
+func TestLoadAPIReportsAllInvalidVariables(t *testing.T) {
+	_, err := LoadAPI(env(map[string]string{
+		"HTTP_READ_TIMEOUT":     "fast",
+		"HTTP_SHUTDOWN_TIMEOUT": "-5s",
+		"HTTP_IDLE_TIMEOUT":     "0s",
+	}))
+	if err == nil {
+		t.Fatal("LoadAPI() error = nil, want error")
+	}
+
+	for _, want := range []string{
+		"DATABASE_URL: is required",
+		`HTTP_READ_TIMEOUT: must be a positive duration such as 30s or 1m, got "fast"`,
+		`HTTP_SHUTDOWN_TIMEOUT: must be a positive duration such as 30s or 1m, got "-5s"`,
+		`HTTP_IDLE_TIMEOUT: must be a positive duration such as 30s or 1m, got "0s"`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("LoadAPI() error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+func TestLoadErrorsDoNotLeakDatabaseURL(t *testing.T) {
+	_, err := LoadAPI(env(map[string]string{
+		"DATABASE_URL":      testDSN,
+		"HTTP_READ_TIMEOUT": "invalid",
+	}))
+	if err == nil {
+		t.Fatal("LoadAPI() error = nil, want error")
+	}
+
+	if strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("LoadAPI() error leaks the database password: %v", err)
+	}
+}
+
+func TestLoadWorkerDefaults(t *testing.T) {
+	cfg, err := LoadWorker(env(map[string]string{"DATABASE_URL": testDSN}), "host-42")
+	if err != nil {
+		t.Fatalf("LoadWorker() error = %v", err)
+	}
+
+	want := Worker{
+		DatabaseURL: testDSN,
+		Worker:      worker.DefaultConfig("host-42"),
+	}
+
+	if cfg != want {
+		t.Fatalf("LoadWorker() = %+v, want %+v", cfg, want)
+	}
+}
+
+func TestLoadWorkerOverrides(t *testing.T) {
+	cfg, err := LoadWorker(env(map[string]string{
+		"DATABASE_URL":            testDSN,
+		"WORKER_ID":               "worker-a",
+		"WORKER_POLL_INTERVAL":    "1s",
+		"WORKER_BATCH_SIZE":       "50",
+		"WORKER_CONCURRENCY":      "10",
+		"WORKER_LEASE_DURATION":   "2m",
+		"WORKER_SHUTDOWN_TIMEOUT": "20s",
+	}), "host-42")
+	if err != nil {
+		t.Fatalf("LoadWorker() error = %v", err)
+	}
+
+	want := worker.Config{
+		WorkerID:        "worker-a",
+		PollInterval:    time.Second,
+		BatchSize:       50,
+		Concurrency:     10,
+		LeaseDuration:   2 * time.Minute,
+		ShutdownTimeout: 20 * time.Second,
+	}
+
+	if cfg.Worker != want {
+		t.Fatalf("LoadWorker().Worker = %+v, want %+v", cfg.Worker, want)
+	}
+}
+
+func TestLoadWorkerReportsAllInvalidVariables(t *testing.T) {
+	_, err := LoadWorker(env(map[string]string{
+		"DATABASE_URL":       testDSN,
+		"WORKER_BATCH_SIZE":  "many",
+		"WORKER_CONCURRENCY": "0",
+	}), "host-42")
+	if err == nil {
+		t.Fatal("LoadWorker() error = nil, want error")
+	}
+
+	for _, want := range []string{
+		`WORKER_BATCH_SIZE: must be a positive integer, got "many"`,
+		`WORKER_CONCURRENCY: must be a positive integer, got "0"`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("LoadWorker() error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+func TestLoadWorkerAppliesWorkerValidation(t *testing.T) {
+	// A positive duration that worker.Config.Validate still rejects.
+	_, err := LoadWorker(env(map[string]string{
+		"DATABASE_URL":          testDSN,
+		"WORKER_LEASE_DURATION": "1ns",
+	}), "host-42")
+
+	if err == nil || !strings.Contains(err.Error(), "lease duration") {
+		t.Fatalf("LoadWorker() error = %v, want lease duration validation error", err)
+	}
+}
+
+func TestLoadWorkerReportsParseAndValidationErrorsTogether(t *testing.T) {
+	_, err := LoadWorker(env(map[string]string{
+		"DATABASE_URL":          testDSN,
+		"WORKER_CONCURRENCY":    "0",
+		"WORKER_LEASE_DURATION": "1ns",
+	}), "host-42")
+	if err == nil {
+		t.Fatal("LoadWorker() error = nil, want error")
+	}
+
+	for _, want := range []string{"WORKER_CONCURRENCY", "lease duration"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("LoadWorker() error = %q, want it to contain %q", err, want)
+		}
+	}
+}

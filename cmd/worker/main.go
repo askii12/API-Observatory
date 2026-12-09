@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/probe"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	"github.com/askii12/api-observatory/internal/worker"
@@ -22,25 +23,25 @@ func main() {
 }
 
 func run() error {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		return fmt.Errorf("DATABASE_URL is required")
-	}
-
 	hostname, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("get hostname: %w", err)
 	}
 
-	workerID := fmt.Sprintf("%s-%d", hostname, os.Getpid())
-	config := worker.DefaultConfig(workerID)
+	// Unique per process unless WORKER_ID overrides it.
+	defaultWorkerID := fmt.Sprintf("%s-%d", hostname, os.Getpid())
+
+	cfg, err := config.LoadWorker(os.Getenv, defaultWorkerID)
+	if err != nil {
+		return err
+	}
 
 	startupCtx, startupCancel := context.WithTimeout(
 		context.Background(),
 		10*time.Second,
 	)
 
-	db, err := postgres.Open(startupCtx, dsn)
+	db, err := postgres.Open(startupCtx, cfg.DatabaseURL)
 	startupCancel()
 
 	if err != nil {
@@ -64,7 +65,7 @@ func run() error {
 	}
 
 	monitorWorker, err := worker.New(
-		config,
+		cfg.Worker,
 		monitorRepo,
 		handler,
 		slog.Default(), // Replaced by a configured logger in M3.3.
@@ -89,11 +90,13 @@ func run() error {
 	}()
 
 	log.Printf(
-		"Worker %s started (poll=%s, concurrency=%d, batch=%d)",
-		workerID,
-		config.PollInterval,
-		config.Concurrency,
-		config.BatchSize,
+		"Worker %s started (poll=%s, concurrency=%d, batch=%d, lease=%s, shutdown_timeout=%s)",
+		cfg.Worker.WorkerID,
+		cfg.Worker.PollInterval,
+		cfg.Worker.Concurrency,
+		cfg.Worker.BatchSize,
+		cfg.Worker.LeaseDuration,
+		cfg.Worker.ShutdownTimeout,
 	)
 
 	if err := monitorWorker.Run(ctx); err != nil {

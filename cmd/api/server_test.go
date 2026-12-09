@@ -8,9 +8,20 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/askii12/api-observatory/internal/config"
 )
 
 const testWait = 2 * time.Second
+
+// testHTTPConfig has timeouts long enough not to interfere with the tests;
+// shutdown timeouts are passed to serve explicitly.
+var testHTTPConfig = config.HTTPServer{
+	ReadHeaderTimeout: testWait,
+	ReadTimeout:       testWait,
+	WriteTimeout:      testWait,
+	IdleTimeout:       testWait,
+}
 
 // startServe runs serve on a random local port and returns the base URL and
 // a channel that receives serve's result.
@@ -30,7 +41,7 @@ func startServe(
 	done := make(chan error, 1)
 
 	go func() {
-		done <- serve(ctx, newHTTPServer(handler), listener, shutdownTimeout)
+		done <- serve(ctx, newHTTPServer(handler, testHTTPConfig), listener, shutdownTimeout)
 	}()
 
 	return "http://" + listener.Addr().String(), done
@@ -174,7 +185,7 @@ func TestServeReturnsErrorWhenServerFails(t *testing.T) {
 	go func() {
 		done <- serve(
 			context.Background(),
-			newHTTPServer(http.NotFoundHandler()),
+			newHTTPServer(http.NotFoundHandler(), testHTTPConfig),
 			listener,
 			time.Second,
 		)

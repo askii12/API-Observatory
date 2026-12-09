@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -13,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	httptransport "github.com/askii12/api-observatory/internal/transport/http"
 	"github.com/askii12/api-observatory/migrations"
@@ -29,11 +29,9 @@ func main() {
 }
 
 func run() error {
-	addr := env("HTTP_ADDR", ":8080")
-	dsn := os.Getenv("DATABASE_URL")
-
-	if dsn == "" {
-		return errors.New("DATABASE_URL is required")
+	cfg, err := config.LoadAPI(os.Getenv)
+	if err != nil {
+		return err
 	}
 
 	// Cancelled on SIGINT/SIGTERM. Registered before startup, so a signal
@@ -55,7 +53,7 @@ func run() error {
 	startupCtx, cancelStartup := context.WithTimeout(ctx, startupTimeout)
 	defer cancelStartup()
 
-	db, err := postgres.Open(startupCtx, dsn)
+	db, err := postgres.Open(startupCtx, cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}
@@ -73,16 +71,16 @@ func run() error {
 
 	// Listening separately from serving reports errors such as a busy port
 	// before the API claims to be up.
-	listener, err := net.Listen("tcp", addr)
+	listener, err := net.Listen("tcp", cfg.HTTP.Addr)
 	if err != nil {
-		return fmt.Errorf("listen on %s: %w", addr, err)
+		return fmt.Errorf("listen on %s: %w", cfg.HTTP.Addr, err)
 	}
 
-	server := newHTTPServer(newRouter(db))
+	server := newHTTPServer(newRouter(db), cfg.HTTP)
 
 	log.Printf("API Observatory listening on %s", listener.Addr())
 
-	if err := serve(ctx, server, listener, shutdownTimeout); err != nil {
+	if err := serve(ctx, server, listener, cfg.HTTP.ShutdownTimeout); err != nil {
 		return err
 	}
 
@@ -151,12 +149,4 @@ func newRouter(db *sql.DB) http.Handler {
 	)
 
 	return mux
-}
-
-func env(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-
-	return fallback
 }
