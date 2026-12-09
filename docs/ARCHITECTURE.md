@@ -95,6 +95,20 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - Avoid holding database transactions open while making outbound HTTP requests.
 - Make result persistence idempotent where practical.
 
+### Process lifecycle
+
+API (`cmd/api`):
+- SIGINT/SIGTERM starts a graceful shutdown: the listener closes at once, idle connections are closed, and in-flight requests get up to 15 s to finish. Connections still open after that are closed forcibly and the process exits with an error.
+- A second signal terminates the process immediately.
+- The PostgreSQL pool is closed only after the HTTP server has stopped.
+- Server timeouts: read header 5 s, read 15 s, write 30 s (covers the slowest analytics query), idle 60 s.
+
+Worker (`cmd/worker`):
+- A failed poll (for example, PostgreSQL temporarily unavailable) is logged and retried on the next tick; the worker does not exit.
+- A failure of one monitor is logged with `monitor_id` and does not affect the rest of the batch.
+- Losing a lease (`domain.ErrLeaseLost`: lease expired, monitor reclaimed or deleted) is logged as a warning.
+- SIGINT/SIGTERM cancels in-flight probes; their leases are released so the monitors are retried after one poll interval.
+
 ## 7. Security boundaries
 
 - Only allow `http` and `https`.
