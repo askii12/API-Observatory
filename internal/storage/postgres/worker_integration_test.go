@@ -86,7 +86,7 @@ func startWorker(
 ) (done <-chan error, stop func() error) {
 	t.Helper()
 
-	handler, err := worker.NewProbeHandler(engine, results)
+	handler, err := worker.NewProbeHandler(engine, results, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -103,6 +103,7 @@ func startWorker(
 		repo,
 		handler,
 		slog.New(slog.NewJSONHandler(logs, nil)),
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("worker.New() error = %v", err)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/logging"
+	"github.com/askii12/api-observatory/internal/metrics"
 	"github.com/askii12/api-observatory/internal/probe"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	"github.com/askii12/api-observatory/internal/worker"
@@ -64,9 +65,13 @@ func run() error {
 
 	probeEngine := probe.NewHTTPProbe(nil)
 
+	registry := metrics.NewRegistry()
+	workerMetrics := worker.NewMetrics(registry)
+
 	handler, err := worker.NewProbeHandler(
 		probeEngine,
 		resultRepo,
+		workerMetrics,
 	)
 	if err != nil {
 		return fmt.Errorf("create probe handler: %w", err)
@@ -77,10 +82,17 @@ func run() error {
 		monitorRepo,
 		handler,
 		logger,
+		workerMetrics,
 	)
 	if err != nil {
 		return fmt.Errorf("create worker: %w", err)
 	}
+
+	stopMetrics, err := startMetricsServer(cfg.MetricsAddr, registry, monitorWorker, logger)
+	if err != nil {
+		return fmt.Errorf("start metrics server: %w", err)
+	}
+	defer stopMetrics()
 
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
@@ -105,6 +117,7 @@ func run() error {
 		"batch_size", cfg.Worker.BatchSize,
 		"lease_duration", cfg.Worker.LeaseDuration,
 		"shutdown_timeout", cfg.Worker.ShutdownTimeout,
+		"metrics_addr", cfg.MetricsAddr,
 		"log_level", cfg.Log.Level.String(),
 	)
 

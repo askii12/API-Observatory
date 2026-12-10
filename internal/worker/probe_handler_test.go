@@ -59,7 +59,7 @@ func TestNewProbeHandler(t *testing.T) {
 	}
 
 	t.Run("creates handler with valid dependencies", func(t *testing.T) {
-		handler, err := NewProbeHandler(engine, repository)
+		handler, err := NewProbeHandler(engine, repository, nil)
 
 		if err != nil {
 			t.Fatalf("NewProbeHandler() error = %v", err)
@@ -71,7 +71,7 @@ func TestNewProbeHandler(t *testing.T) {
 	})
 
 	t.Run("rejects nil engine", func(t *testing.T) {
-		_, err := NewProbeHandler(nil, repository)
+		_, err := NewProbeHandler(nil, repository, nil)
 
 		if err == nil {
 			t.Fatal("expected error for nil engine")
@@ -79,7 +79,7 @@ func TestNewProbeHandler(t *testing.T) {
 	})
 
 	t.Run("rejects nil repository", func(t *testing.T) {
-		_, err := NewProbeHandler(engine, nil)
+		_, err := NewProbeHandler(engine, nil, nil)
 
 		if err == nil {
 			t.Fatal("expected error for nil repository")
@@ -124,7 +124,7 @@ func TestProbeHandlerSavesSuccessfulResult(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository)
+	handler, err := NewProbeHandler(engine, repository, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -177,7 +177,7 @@ func TestProbeHandlerSavesFailedResult(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository)
+	handler, err := NewProbeHandler(engine, repository, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -214,7 +214,7 @@ func TestProbeHandlerFillsMissingMonitorID(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository)
+	handler, err := NewProbeHandler(engine, repository, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -249,7 +249,7 @@ func TestProbeHandlerReturnsRepositoryError(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository)
+	handler, err := NewProbeHandler(engine, repository, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/askii12/api-observatory/internal/domain"
@@ -19,14 +20,21 @@ type Worker struct {
 	scheduler domain.MonitorScheduler
 	handler   MonitorHandler
 	logger    *slog.Logger
+	metrics   *Metrics
+
+	// lastPoll is the Unix time in nanoseconds when the poll loop last
+	// completed a poll; see CheckHealth.
+	lastPoll atomic.Int64
 }
 
-// New creates a worker. A nil logger falls back to slog.Default().
+// New creates a worker. A nil logger falls back to slog.Default(), and nil
+// metrics to collectors that are not exported.
 func New(
 	config Config,
 	scheduler domain.MonitorScheduler,
 	handler MonitorHandler,
 	logger *slog.Logger,
+	metrics *Metrics,
 ) (*Worker, error) {
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("validate worker config: %w", err)
@@ -44,12 +52,22 @@ func New(
 		logger = slog.Default()
 	}
 
-	return &Worker{
+	if metrics == nil {
+		metrics = NewMetrics(nil)
+	}
+
+	w := &Worker{
 		config:    config,
 		scheduler: scheduler,
 		handler:   handler,
 		logger:    logger.With("worker_id", config.WorkerID),
-	}, nil
+		metrics:   metrics,
+	}
+	// Count startup as activity, so the worker is healthy before its first
+	// poll completes.
+	w.recordPoll(time.Now())
+
+	return w, nil
 }
 
 // cleanupTimeout bounds Complete and Release. They are single-row updates,
@@ -78,6 +96,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		if err := w.poll(ctx, workCtx); err != nil && ctx.Err() == nil {
 			w.logger.ErrorContext(ctx, "poll due monitors failed", "error", err)
 		}
+		w.recordPoll(time.Now())
 
 		select {
 		case <-ctx.Done():
@@ -149,8 +168,11 @@ func (w *Worker) poll(claimCtx, workCtx context.Context) error {
 		w.config.LeaseDuration,
 	)
 	if err != nil {
+		w.metrics.claimErrors.Inc()
 		return fmt.Errorf("claim due monitors: %w", err)
 	}
+
+	w.metrics.claimed.Add(float64(len(monitors)))
 
 	if len(monitors) == 0 {
 		return nil
@@ -175,7 +197,11 @@ func (w *Worker) processBatch(ctx context.Context, monitors []domain.Monitor) {
 	var wg sync.WaitGroup
 
 	for _, monitor := range monitors {
+		w.metrics.inFlight.Inc()
+
 		wg.Go(func() {
+			defer w.metrics.inFlight.Dec()
+
 			if err := w.processMonitor(ctx, monitor); err != nil {
 				w.logMonitorError(ctx, monitor, err)
 			}
@@ -219,6 +245,7 @@ func (w *Worker) processMonitor(
 	// The monitor was deleted while being probed: its result has nowhere to
 	// go, and there is no lease left to release. Expected, not a failure.
 	if errors.Is(handleErr, domain.ErrNotFound) {
+		w.metrics.discarded.Inc()
 		w.logger.InfoContext(
 			ctx,
 			"monitor deleted during probe, result discarded",
@@ -261,10 +288,11 @@ func (w *Worker) logMonitorError(
 	monitor domain.Monitor,
 	err error,
 ) {
-	level := slog.LevelError
+	level, reason := slog.LevelError, failureError
 	if errors.Is(err, domain.ErrLeaseLost) {
-		level = slog.LevelWarn
+		level, reason = slog.LevelWarn, failureLeaseLost
 	}
+	w.metrics.failures.WithLabelValues(reason).Inc()
 
 	w.logger.Log(
 		ctx,
@@ -273,4 +301,34 @@ func (w *Worker) logMonitorError(
 		"monitor_id", monitor.ID,
 		"error", err,
 	)
+}
+
+func (w *Worker) recordPoll(now time.Time) {
+	w.lastPoll.Store(now.UnixNano())
+	w.metrics.lastPoll.Set(float64(now.UnixNano()) / float64(time.Second))
+}
+
+// staleAfter is how long the poll loop may go without completing a poll
+// before CheckHealth reports it stuck. One poll waits up to PollInterval for
+// its tick, then claims and processes a batch; processing is bounded by the
+// probe timeout, which LeaseDuration exceeds (see MinLeaseDuration).
+func (w *Worker) staleAfter() time.Duration {
+	return w.config.PollInterval + w.config.LeaseDuration
+}
+
+// CheckHealth reports an error if the poll loop has not completed a poll
+// within PollInterval + LeaseDuration of now, for example because a database
+// call hangs. Failed polls still count as activity: a worker that keeps
+// retrying while PostgreSQL is down is alive, and restarting it would not
+// help.
+func (w *Worker) CheckHealth(now time.Time) error {
+	last := time.Unix(0, w.lastPoll.Load())
+	if idle := now.Sub(last); idle > w.staleAfter() {
+		return fmt.Errorf(
+			"no poll completed for %s (limit %s)",
+			idle.Round(time.Second),
+			w.staleAfter(),
+		)
+	}
+	return nil
 }

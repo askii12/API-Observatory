@@ -112,7 +112,7 @@ func TestNew(t *testing.T) {
 	}
 
 	t.Run("creates worker with valid dependencies", func(t *testing.T) {
-		worker, err := New(testConfig(), claimer, handler, nil)
+		worker, err := New(testConfig(), claimer, handler, nil, nil)
 
 		if err != nil {
 			t.Fatalf("New() error = %v", err)
@@ -124,7 +124,7 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects nil claimer", func(t *testing.T) {
-		_, err := New(testConfig(), nil, handler, nil)
+		_, err := New(testConfig(), nil, handler, nil, nil)
 
 		if err == nil {
 			t.Fatal("New() expected error for nil claimer")
@@ -132,7 +132,7 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects nil handler", func(t *testing.T) {
-		_, err := New(testConfig(), claimer, nil, nil)
+		_, err := New(testConfig(), claimer, nil, nil, nil)
 
 		if err == nil {
 			t.Fatal("New() expected error for nil handler")
@@ -143,7 +143,7 @@ func TestNew(t *testing.T) {
 		config := testConfig()
 		config.Concurrency = 0
 
-		_, err := New(config, claimer, handler, nil)
+		_, err := New(config, claimer, handler, nil, nil)
 
 		if err == nil {
 			t.Fatal("New() expected error for invalid config")
@@ -184,7 +184,7 @@ func TestPollPassesExpectedClaimParameters(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -220,7 +220,7 @@ func TestPollRespectsBatchSize(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -250,7 +250,7 @@ func TestPollReturnsClaimError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler, nil)
+	worker, err := New(testConfig(), claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -300,7 +300,7 @@ func TestPollProcessesMonitorsConcurrently(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -361,7 +361,7 @@ func TestPollRejectsBatchLargerThanLimit(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -420,7 +420,7 @@ func TestPollIsolatesMonitorFailures(t *testing.T) {
 
 	logger, logs := newTestLogger()
 
-	worker, err := New(testConfig(), claimer, handler, logger)
+	worker, err := New(testConfig(), claimer, handler, logger, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -477,7 +477,7 @@ func TestPollLogsLostLeaseAsWarning(t *testing.T) {
 
 	logger, logs := newTestLogger()
 
-	worker, err := New(testConfig(), claimer, handler, logger)
+	worker, err := New(testConfig(), claimer, handler, logger, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -520,7 +520,7 @@ func TestRunPollsImmediately(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -574,7 +574,7 @@ func TestRunStopsWhenContextIsCancelled(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -632,7 +632,7 @@ func TestRunContinuesAfterClaimError(t *testing.T) {
 
 	logger, logs := newTestLogger()
 
-	worker, err := New(config, claimer, handler, logger)
+	worker, err := New(config, claimer, handler, logger, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -711,7 +711,7 @@ func TestRunDrainsInFlightProbeOnShutdown(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -792,7 +792,7 @@ func TestRunCancelsProbesAfterShutdownTimeout(t *testing.T) {
 
 	logger, logs := newTestLogger()
 
-	worker, err := New(config, claimer, handler, logger)
+	worker, err := New(config, claimer, handler, logger, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -871,7 +871,7 @@ func TestPollCompletesMonitorAfterSuccessfulHandle(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler, nil)
+	worker, err := New(testConfig(), claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -935,7 +935,7 @@ func TestPollReleasesMonitorAfterHandlerError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -1017,7 +1017,7 @@ func TestPollReleasesMonitorAfterContextCancellation(t *testing.T) {
 		},
 	}
 
-	worker, err := New(config, claimer, handler, nil)
+	worker, err := New(config, claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -1052,7 +1052,7 @@ func TestProcessMonitorReturnsCompleteError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler, nil)
+	worker, err := New(testConfig(), claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -1085,7 +1085,7 @@ func TestProcessMonitorReturnsReleaseError(t *testing.T) {
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler, nil)
+	worker, err := New(testConfig(), claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -1127,7 +1127,7 @@ func TestProcessMonitorReturnsReleaseErrorAfterContextCancellation(t *testing.T)
 		},
 	}
 
-	worker, err := New(testConfig(), claimer, handler, nil)
+	worker, err := New(testConfig(), claimer, handler, nil, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -1227,7 +1227,7 @@ func TestProcessMonitorDiscardsResultOfDeletedMonitor(t *testing.T) {
 
 	logger, records := newTestLogger()
 
-	worker, err := New(testConfig(), claimer, handler, logger)
+	worker, err := New(testConfig(), claimer, handler, logger, nil)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

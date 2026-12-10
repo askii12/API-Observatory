@@ -1,0 +1,110 @@
+package worker
+
+import (
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/askii12/api-observatory/internal/domain"
+	"github.com/askii12/api-observatory/internal/metrics"
+)
+
+// Metrics holds the worker's Prometheus collectors. Labels never identify a
+// monitor (ADR-0003); per-monitor results are stored in PostgreSQL.
+type Metrics struct {
+	claimed       prometheus.Counter
+	claimErrors   prometheus.Counter
+	failures      *prometheus.CounterVec
+	discarded     prometheus.Counter
+	inFlight      prometheus.Gauge
+	lastPoll      prometheus.Gauge
+	probes        *prometheus.CounterVec
+	probeDuration prometheus.Histogram
+}
+
+// Reasons for observatory_worker_monitor_failures_total.
+const (
+	failureLeaseLost = "lease_lost"
+	failureError     = "error"
+)
+
+// NewMetrics creates the worker's collectors and registers them with
+// registerer. With a nil registerer they work but are not exported, which is
+// what tests and callers without a metrics endpoint need.
+func NewMetrics(registerer prometheus.Registerer) *Metrics {
+	const subsystem = "worker"
+
+	m := &Metrics{
+		claimed: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "monitors_claimed_total",
+			Help:      "Monitors claimed for probing.",
+		}),
+		claimErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "claim_errors_total",
+			Help:      "Failed attempts to claim due monitors, for example because PostgreSQL was unavailable.",
+		}),
+		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "monitor_failures_total",
+			Help:      "Monitors whose processing failed: lease_lost (lease expired or taken over) or error.",
+		}, []string{"reason"}),
+		discarded: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "results_discarded_total",
+			Help:      "Probe results discarded because the monitor was deleted during the probe.",
+		}),
+		inFlight: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "monitors_in_flight",
+			Help:      "Monitors being probed or having their results saved; at most the configured concurrency.",
+		}),
+		lastPoll: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "last_poll_timestamp_seconds",
+			Help:      "Unix time when the poll loop last completed a poll, successful or not.",
+		}),
+		probes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "probes_total",
+			Help:      "Completed probes by result: success or failure of the monitored endpoint.",
+		}, []string{"result"}),
+		probeDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "probe_duration_seconds",
+			Help:      "Duration of probes, including DNS resolution; bounded by the monitor timeout (at most 30s).",
+			Buckets:   []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30},
+		}),
+	}
+
+	// Create every labelled series up front, so they are exported as 0
+	// before the first event and rate() works from the start.
+	for _, reason := range []string{failureLeaseLost, failureError} {
+		m.failures.WithLabelValues(reason)
+	}
+	for _, status := range []domain.ProbeStatus{domain.ProbeStatusSuccess, domain.ProbeStatusFailure} {
+		m.probes.WithLabelValues(string(status))
+	}
+
+	if registerer != nil {
+		registerer.MustRegister(
+			m.claimed,
+			m.claimErrors,
+			m.failures,
+			m.discarded,
+			m.inFlight,
+			m.lastPoll,
+			m.probes,
+			m.probeDuration,
+		)
+	}
+
+	return m
+}

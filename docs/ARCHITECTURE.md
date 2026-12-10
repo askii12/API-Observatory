@@ -102,6 +102,27 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - Worker: records carry `worker_id`, and per-monitor failures carry `monitor_id`.
 - Never logged: query strings, request headers, `DATABASE_URL`.
 
+### Metrics
+
+Prometheus metrics (ADR-0003) are served on a separate port, `METRICS_ADDR`, not next to the public API: they expose internals. Each process uses its own registry (`internal/metrics`); labels never identify a monitor.
+
+Worker (`:9102`): `/metrics` and `/healthz`.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `observatory_worker_monitors_claimed_total` | counter | Monitors claimed for probing |
+| `observatory_worker_claim_errors_total` | counter | Failed claims, e.g. PostgreSQL unavailable |
+| `observatory_worker_monitor_failures_total{reason}` | counter | `lease_lost` or `error` |
+| `observatory_worker_results_discarded_total` | counter | Results of monitors deleted during the probe |
+| `observatory_worker_monitors_in_flight` | gauge | Monitors being probed or saved (at most `WORKER_CONCURRENCY`) |
+| `observatory_worker_last_poll_timestamp_seconds` | gauge | When the poll loop last completed a poll |
+| `observatory_worker_probes_total{result}` | counter | Probes by `success` or `failure` of the endpoint |
+| `observatory_worker_probe_duration_seconds` | histogram | Probe duration including DNS, up to 30 s |
+
+Plus the standard Go runtime (`go_*`) and process (`process_*`) metrics.
+
+The worker `/healthz` returns `503` when the poll loop has not completed a poll within `WORKER_POLL_INTERVAL + WORKER_LEASE_DURATION` (65 s by default), for example because a database call hangs. Failed polls count as progress: a worker retrying while PostgreSQL is down is alive, and restarting it would not help.
+
 ### Process lifecycle
 
 API (`cmd/api`):

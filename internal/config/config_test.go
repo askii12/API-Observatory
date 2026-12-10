@@ -125,6 +125,7 @@ func TestLoadWorkerDefaults(t *testing.T) {
 		DatabaseURL: testDSN,
 		Log:         Log{Level: slog.LevelInfo, Format: LogFormatText},
 		Worker:      worker.DefaultConfig("host-42"),
+		MetricsAddr: ":9102",
 	}
 
 	if cfg != want {
@@ -141,6 +142,7 @@ func TestLoadWorkerOverrides(t *testing.T) {
 		"WORKER_CONCURRENCY":      "10",
 		"WORKER_LEASE_DURATION":   "2m",
 		"WORKER_SHUTDOWN_TIMEOUT": "20s",
+		"METRICS_ADDR":            "127.0.0.1:9200",
 	}), "host-42")
 	if err != nil {
 		t.Fatalf("LoadWorker() error = %v", err)
@@ -157,6 +159,10 @@ func TestLoadWorkerOverrides(t *testing.T) {
 
 	if cfg.Worker != want {
 		t.Fatalf("LoadWorker().Worker = %+v, want %+v", cfg.Worker, want)
+	}
+
+	if cfg.MetricsAddr != "127.0.0.1:9200" {
+		t.Errorf("MetricsAddr = %q, want 127.0.0.1:9200", cfg.MetricsAddr)
 	}
 }
 
@@ -256,5 +262,15 @@ func TestLoadLogConfigRejectsInvalidValues(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("LoadWorker() error = %q, want it to contain %q", err, want)
 		}
+	}
+}
+
+func TestLoadWorkerRejectsInvalidMetricsAddr(t *testing.T) {
+	_, err := LoadWorker(env(map[string]string{
+		"DATABASE_URL": testDSN,
+		"METRICS_ADDR": "9102",
+	}), "host-42")
+	if err == nil || !strings.Contains(err.Error(), "METRICS_ADDR") {
+		t.Fatalf("LoadWorker() error = %v, want METRICS_ADDR error", err)
 	}
 }

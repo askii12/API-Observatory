@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,10 @@ type Worker struct {
 	DatabaseURL string
 	Log         Log
 	Worker      worker.Config
+
+	// MetricsAddr is the listen address of the metrics server (/metrics,
+	// /healthz). It must differ from other processes on the same host.
+	MetricsAddr string
 }
 
 // LoadAPI reads the API configuration. All invalid variables are reported
@@ -105,6 +110,7 @@ func LoadWorker(
 			LeaseDuration:   l.duration("WORKER_LEASE_DURATION", defaults.LeaseDuration),
 			ShutdownTimeout: l.duration("WORKER_SHUTDOWN_TIMEOUT", defaults.ShutdownTimeout),
 		},
+		MetricsAddr: l.address("METRICS_ADDR", ":9102"),
 	}
 
 	// Invalid variables fall back to their defaults, so Validate can run in
@@ -137,6 +143,18 @@ func (l *loader) string(key, fallback string) string {
 	}
 
 	return fallback
+}
+
+// address reads a listen address in host:port form, such as ":9102".
+func (l *loader) address(key, fallback string) string {
+	value := l.string(key, fallback)
+
+	if _, _, err := net.SplitHostPort(value); err != nil {
+		l.fail(key, "must be a host:port address such as :9102, got %q", value)
+		return fallback
+	}
+
+	return value
 }
 
 // required reads a variable that has no default. Its value is never included

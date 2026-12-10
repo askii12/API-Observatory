@@ -42,6 +42,9 @@ FROM gcr.io/distroless/static-debian12:nonroot AS worker
 
 COPY --from=build /out/worker /app/worker
 
+# Metrics server: /metrics and /healthz (METRICS_ADDR).
+EXPOSE 9102
+
 USER nonroot:nonroot
 
 ENTRYPOINT ["/app/worker"]

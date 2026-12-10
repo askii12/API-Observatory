@@ -54,6 +54,10 @@ services:
     environment:
       DATABASE_URL: postgres://observatory:observatory_dev@postgres:5432/observatory?sslmode=disable
       LOG_FORMAT: json
+    # Metrics (/metrics, /healthz) on the Compose network only. No host port:
+    # it would clash between worker replicas.
+    expose:
+      - "9102"
     depends_on:
       # The API applies the migrations; a healthy API means the schema exists.
       api:
