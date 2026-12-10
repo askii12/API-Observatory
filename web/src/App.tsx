@@ -1,0 +1,36 @@
+import { NavLink, Navigate, Route, Routes } from "react-router";
+import { useAuth } from "./auth";
+import { SignIn } from "./components/SignIn";
+import { Incidents } from "./pages/Incidents";
+import { MonitorDetail } from "./pages/MonitorDetail";
+import { MonitorList } from "./pages/MonitorList";
+
+export function App() {
+  const { client, signOut } = useAuth();
+  if (!client) return <SignIn />;
+
+  return (
+    <>
+      <header className="topbar">
+        <span className="brand">API Observatory</span>
+        <nav>
+          <NavLink to="/" end>
+            Monitors
+          </NavLink>
+          <NavLink to="/incidents">Incidents</NavLink>
+        </nav>
+        <button type="button" className="link" onClick={signOut}>
+          Sign out
+        </button>
+      </header>
+      <main className="content">
+        <Routes>
+          <Route path="/" element={<MonitorList />} />
+          <Route path="/incidents" element={<Incidents />} />
+          <Route path="/monitors/:id" element={<MonitorDetail />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </>
+  );
+}

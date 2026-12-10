@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# One Dockerfile builds both processes; pick one with --target api|worker.
+# One Dockerfile builds every image; pick one with --target api|worker|web.
 # Build from the repository root:
 #   docker build -f deploy/docker/Dockerfile --target api -t api-observatory-api .
 
@@ -39,6 +39,31 @@ HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
     CMD ["/app/api", "healthcheck"]
 
 ENTRYPOINT ["/app/api"]
+
+# The dashboard (ADR-0007): built with Node, served by unprivileged nginx,
+# which also proxies /api to the API so the browser sees one origin.
+FROM node:22-alpine AS web-build
+
+WORKDIR /web
+
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-fund --no-audit
+
+COPY web/ ./
+RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:1.30-alpine AS web
+
+# Where nginx proxies /api/ and /healthz; the Compose service name by default.
+ENV API_UPSTREAM=http://api:8080
+
+COPY deploy/web/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=web-build /web/dist /usr/share/nginx/html
+
+EXPOSE 8081
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/web-healthz"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS worker
 

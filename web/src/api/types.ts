@@ -1,0 +1,82 @@
+// Shapes of the API responses used by the dashboard; see
+// docs/api/openapi.yaml for the full contract.
+
+export interface Monitor {
+  id: string;
+  name: string;
+  url: string;
+  interval_seconds: number;
+  timeout_ms: number;
+  enabled: boolean;
+  alerts_enabled: boolean;
+  failure_threshold: number;
+  recovery_threshold: number;
+  next_run_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProbeResult {
+  id: string;
+  monitor_id: string;
+  status: "success" | "failure";
+  status_code?: number;
+  latency_ms: number;
+  error_message?: string;
+  checked_at: string;
+}
+
+export interface Incident {
+  id: string;
+  monitor_id: string;
+  opened_at: string;
+  resolved_at: string | null;
+  failure_count: number;
+  last_error: string | null;
+}
+
+export interface Page<T> {
+  data: T[];
+  limit: number;
+  offset: number;
+}
+
+export interface LatencyMetrics {
+  sample_count: number;
+  average_ms: number;
+  min_ms: number;
+  max_ms: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+}
+
+export interface AvailabilityBucket {
+  from: string;
+  to: string;
+  total_checks: number;
+  success_checks: number;
+  failed_checks: number;
+  availability_rate: number | null;
+}
+
+export interface LatencyBucket extends LatencyMetrics {
+  from: string;
+  to: string;
+}
+
+export interface Analytics {
+  metrics: {
+    monitor_id: string;
+    from: string;
+    to: string;
+    total_checks: number;
+    success_checks: number;
+    failed_checks: number;
+    success_rate: number | null;
+    latency: LatencyMetrics | null;
+  };
+  availability_timeline: AvailabilityBucket[];
+  latency_timeline: LatencyBucket[];
+  bucket: string;
+}

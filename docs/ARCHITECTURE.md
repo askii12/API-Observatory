@@ -15,9 +15,9 @@ They share domain packages and database schema but run as separate processes. Th
 
 ```mermaid
 flowchart LR
-    U[Developer] --> UI[React Dashboard - later]
+    U[Developer] --> UI[React dashboard - nginx]
     U --> API[Go HTTP API]
-    UI --> API
+    UI -- "/api proxy" --> API
     API --> DB[(PostgreSQL)]
     W[Go Probe Worker] --> DB
     W --> TARGET[Monitored HTTP APIs]
@@ -34,6 +34,10 @@ flowchart LR
 - Query monitor and result data.
 - Health/readiness endpoints.
 - Prometheus metrics endpoint.
+
+### Web dashboard
+- Static React + TypeScript app in `web/`, served by its own nginx container that also proxies `/api` to the API, so the browser sees one origin (ADR-0007).
+- Read-only views over the public API; signs in with an API key kept in `sessionStorage`.
 
 ### Worker process
 - Finds monitors due for execution.

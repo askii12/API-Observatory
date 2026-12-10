@@ -1,0 +1,133 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import type { Monitor, ProbeResult } from "./api/types";
+import { App } from "./App";
+import { fakeFetch, renderApp, VALID_KEY } from "./test-utils";
+
+function monitor(id: string, name: string, enabled = true): Monitor {
+  return {
+    id,
+    name,
+    url: `https://${name}.example.com`,
+    interval_seconds: 60,
+    timeout_ms: 5000,
+    enabled,
+    alerts_enabled: true,
+    failure_threshold: 3,
+    recovery_threshold: 1,
+    next_run_at: "2026-12-10T12:00:00Z",
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+}
+
+function result(monitorId: string, status: ProbeResult["status"]): ProbeResult {
+  return { id: `r-${monitorId}`, monitor_id: monitorId, status, status_code: 200, latency_ms: 120, checked_at: new Date().toISOString() };
+}
+
+const monitors = [monitor("m1", "alpha"), monitor("m2", "beta"), monitor("m3", "gamma", false), monitor("m4", "delta")];
+
+const routes = {
+  "/api/v1/monitors": monitors,
+  "/api/v1/incidents": {
+    data: [{ id: "i1", monitor_id: "m2", opened_at: "2026-12-10T10:00:00Z", resolved_at: null, failure_count: 3, last_error: "connection refused" }],
+    limit: 100,
+    offset: 0,
+  },
+  "/api/v1/monitors/m1/results": { data: [result("m1", "success")], limit: 1, offset: 0 },
+  "/api/v1/monitors/m2/results": { data: [result("m2", "failure")], limit: 1, offset: 0 },
+  "/api/v1/monitors/m3/results": { data: [], limit: 1, offset: 0 },
+  "/api/v1/monitors/m4/results": { data: [result("m4", "failure")], limit: 1, offset: 0 },
+};
+
+describe("App", () => {
+  it("signs in with a key and lists monitors, problems first", async () => {
+    const user = userEvent.setup();
+    renderApp(<App />, fakeFetch(routes));
+
+    await user.type(screen.getByLabelText("API key"), VALID_KEY);
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    const rows = await screen.findAllByRole("row");
+    const summary = rows.slice(1).map((row) => {
+      const cells = within(row).getAllByRole("cell");
+      return `${cells[1]!.textContent}:${cells[0]!.textContent}`;
+    });
+    expect(summary).toEqual(["beta:Down", "delta:Failing", "alpha:Up", "gamma:Paused"]);
+    expect(sessionStorage.getItem("observatory.apiKey")).toBe(VALID_KEY);
+  });
+
+  it("rejects a key the API does not accept", async () => {
+    const user = userEvent.setup();
+    renderApp(<App />, fakeFetch({ "/api/v1/monitors": () => ({ status: 401, body: { error: "authentication required" } }) }));
+
+    await user.type(screen.getByLabelText("API key"), VALID_KEY);
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("not accepted");
+    expect(sessionStorage.getItem("observatory.apiKey")).toBeNull();
+  });
+
+  it("refuses text that is not a key without calling the API", async () => {
+    const user = userEvent.setup();
+    const fetchFn = fakeFetch(routes);
+    renderApp(<App />, fetchFn);
+
+    await user.type(screen.getByLabelText("API key"), "hunter2");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("does not look like an API key");
+    expect(fetchFn.calls).toHaveLength(0);
+  });
+
+  it("signs out when the key is revoked", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    renderApp(<App />, fakeFetch({ "/api/v1/monitors": () => ({ status: 401, body: { error: "authentication required" } }) }));
+
+    expect(await screen.findByLabelText("API key")).toBeInTheDocument();
+    expect(sessionStorage.getItem("observatory.apiKey")).toBeNull();
+  });
+
+  it("keeps the key and explains a 403", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    renderApp(<App />, fakeFetch({ ...routes, "/api/v1/incidents": () => ({ status: 403, body: { error: "insufficient role" } }) }), "/incidents");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("does not allow this");
+    expect(sessionStorage.getItem("observatory.apiKey")).toBe(VALID_KEY);
+  });
+
+  it("shows a monitor with its analytics, incidents and checks", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const fetchFn = fakeFetch({
+      "/api/v1/monitors/m2": monitor("m2", "beta"),
+      "/api/v1/monitors/m2/results": { data: [{ ...result("m2", "failure"), status_code: undefined, error_message: "timeout" }], limit: 20, offset: 0 },
+      "/api/v1/monitors/m2/incidents": routes["/api/v1/incidents"],
+      "/api/v1/monitors/m2/analytics": {
+        metrics: { monitor_id: "m2", from: "", to: "", total_checks: 10, success_checks: 7, failed_checks: 3, success_rate: 70, latency: { sample_count: 10, average_ms: 100, min_ms: 50, max_ms: 300, p50_ms: 90, p95_ms: 250, p99_ms: 290 } },
+        availability_timeline: [{ from: "2026-12-10T00:00:00Z", to: "", total_checks: 10, success_checks: 7, failed_checks: 3, availability_rate: 70 }],
+        latency_timeline: [{ from: "2026-12-10T00:00:00Z", to: "", sample_count: 10, average_ms: 100, min_ms: 50, max_ms: 300, p50_ms: 90, p95_ms: 250, p99_ms: 290 }],
+        bucket: "15m0s",
+      },
+    });
+    renderApp(<App />, fetchFn, "/monitors/m2");
+
+    expect(await screen.findByRole("heading", { name: "beta" })).toBeInTheDocument();
+    expect(screen.getByText("Down")).toBeInTheDocument();
+    expect(await screen.findByText("70.00%")).toBeInTheDocument();
+    expect(screen.getByText("90 ms / 250 ms")).toBeInTheDocument();
+    expect(screen.getByText("timeout")).toBeInTheDocument();
+    expect(screen.getAllByText("connection refused").length).toBeGreaterThan(0);
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "7 days" }));
+    await waitFor(() =>
+      expect(fetchFn.calls.some((call) => call.url.searchParams.get("bucket") === "1h")).toBe(true),
+    );
+  });
+
+  it("reports an unknown monitor", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    renderApp(<App />, fakeFetch({}), "/monitors/missing");
+    expect(await screen.findByText("Monitor not found.")).toBeInTheDocument();
+  });
+});

@@ -73,6 +73,23 @@ services:
     # before in-flight probes finish and their leases are released.
     stop_grace_period: 40s
 
+  # The dashboard (ADR-0007) on http://localhost:8081; it proxies /api to the
+  # api service, so the browser talks to one origin.
+  web:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      target: web
+    image: api-observatory-web
+    container_name: api-observatory-web
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    depends_on:
+      api:
+        condition: service_healthy
+
   # Optional monitoring for the app profile:
   #   docker compose --profile app --profile monitoring up -d --build
   # UI: http://localhost:9090 (Status > Target health lists the scraped processes).

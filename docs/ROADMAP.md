@@ -41,9 +41,9 @@ Status as of 2026-12-10: M0–M3 are done. Notes in italics record where the imp
 - [x] Webhook delivery and retry policy — *signed (HMAC-SHA256), SSRF-protected, at-least-once with backoff*
 
 ## M5 — User experience
-- [ ] React + TypeScript dashboard
-- [ ] Availability and latency charts — *the analytics API (`/api/v1/monitors/{id}/analytics`) already returns the timelines*
-- [ ] Monitor detail and history views
+- [x] React + TypeScript dashboard — *read-only, own nginx container (ADR-0007); editing monitors and channels comes later*
+- [x] Availability and latency charts — *plain SVG over the analytics API, 24 h and 7 d*
+- [x] Monitor detail and history views
 - [x] Authentication and RBAC — *API keys with `admin` and `viewer` roles (ADR-0006); user accounts and dashboard login come with the dashboard*
 
 ## M6 — Advanced capabilities
