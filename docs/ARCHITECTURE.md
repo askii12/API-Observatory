@@ -131,6 +131,8 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 
 Plus the standard Go runtime (`go_*`) and process (`process_*`) metrics.
 
+Scrape configuration for the Compose stack: `deploy/prometheus/prometheus.yml` (profile `monitoring`).
+
 The worker `/healthz` returns `503` when the poll loop has not completed a poll within `WORKER_POLL_INTERVAL + WORKER_LEASE_DURATION` (65 s by default), for example because a database call hangs. Failed polls count as progress: a worker retrying while PostgreSQL is down is alive, and restarting it would not help.
 
 ### Process lifecycle

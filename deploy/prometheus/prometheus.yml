@@ -1,0 +1,21 @@
+# Scrape configuration for the Compose stack (profile "monitoring").
+# Targets are reached on the Compose network by service name.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: api
+    static_configs:
+      - targets: ["api:9101"]
+
+  # Docker's DNS returns one address per replica for a service name, so DNS
+  # discovery finds every worker after `--scale worker=N`. A static target
+  # would reach only one of them.
+  - job_name: worker
+    dns_sd_configs:
+      - names: ["worker"]
+        type: A
+        port: 9102
+        refresh_interval: 15s

@@ -69,5 +69,20 @@ services:
     # before in-flight probes finish and their leases are released.
     stop_grace_period: 40s
 
+  # Optional monitoring for the app profile:
+  #   docker compose --profile app --profile monitoring up -d --build
+  # UI: http://localhost:9090 (Status > Target health lists the scraped processes).
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.16.0
+    container_name: api-observatory-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - observatory-prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+
 volumes:
   observatory-postgres-data:
+  observatory-prometheus-data:
