@@ -22,6 +22,16 @@ import (
 const startupTimeout = 10 * time.Second
 
 func main() {
+	// "api healthcheck" probes a running API and exits 0 or 1; the Docker
+	// image uses it as its HEALTHCHECK command.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := runHealthcheck(); err != nil {
+			fmt.Fprintln(os.Stderr, "healthcheck failed:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// run returns errors instead of exiting, so its deferred cleanup
 	// (database pool, signal handling) always executes before os.Exit.
 	if err := run(); err != nil {

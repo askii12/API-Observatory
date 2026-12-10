@@ -80,6 +80,14 @@ Requirements: Go (version declared in `go.mod`), Git, Docker Desktop with Compos
 
 All variables, defaults and validation rules: [internal/config/README.md](internal/config/README.md). `.env.example` lists them as a template.
 
+### Run everything in Docker
+
+```powershell
+docker compose --profile app up -d --build
+```
+
+This builds the API and worker images and starts them with PostgreSQL; the API listens on `http://localhost:8080`. Without `--profile app`, Compose starts only PostgreSQL, as in the steps above. Stop with `docker compose --profile app down`. Details: [deploy/docker/README.md](deploy/docker/README.md).
+
 ## Development commands
 
 ```bash

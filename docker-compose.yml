@@ -17,5 +17,50 @@ services:
       timeout: 3s
       retries: 10
 
+  # The application services belong to the "app" profile, so
+  # `docker compose up -d` still starts only PostgreSQL for local development.
+  # Start everything with: docker compose --profile app up -d --build
+  api:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      target: api
+    image: api-observatory-api
+    container_name: api-observatory-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://observatory:observatory_dev@postgres:5432/observatory?sslmode=disable
+      LOG_FORMAT: json
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Must exceed HTTP_SHUTDOWN_TIMEOUT (15s), or Docker kills the process
+    # before in-flight requests finish.
+    stop_grace_period: 20s
+
+  worker:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      target: worker
+    image: api-observatory-worker
+    # No container_name: workers coordinate through leases, so the service can
+    # run several replicas (docker compose --profile app up -d --scale worker=3).
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://observatory:observatory_dev@postgres:5432/observatory?sslmode=disable
+      LOG_FORMAT: json
+    depends_on:
+      # The API applies the migrations; a healthy API means the schema exists.
+      api:
+        condition: service_healthy
+    # Must exceed WORKER_SHUTDOWN_TIMEOUT (30s), or Docker kills the worker
+    # before in-flight probes finish and their leases are released.
+    stop_grace_period: 40s
+
 volumes:
   observatory-postgres-data:

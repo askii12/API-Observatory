@@ -116,7 +116,7 @@ Worker (`cmd/worker`):
 - Losing a lease (`domain.ErrLeaseLost`: lease expired, monitor reclaimed or deleted) is logged as a warning.
 - SIGINT/SIGTERM starts a graceful shutdown: no new monitors are claimed, and in-flight probes get up to `ShutdownTimeout` (30 s) to finish and save their results. Probes still running after that are cancelled and their leases released, so the monitors are retried after one poll interval. Lease cleanup has its own 5 s deadline.
 - A second signal terminates the process immediately; leases of interrupted probes then expire after `LeaseDuration` (60 s).
-- The container stop grace period must exceed `ShutdownTimeout` plus the cleanup deadline, otherwise the process is killed mid-drain.
+- The container stop grace period must exceed `ShutdownTimeout` plus the cleanup deadline, otherwise the process is killed mid-drain. Compose sets 40 s (see `deploy/docker/README.md`).
 
 ## 7. Security boundaries
 
