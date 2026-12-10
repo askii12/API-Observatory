@@ -1,0 +1,671 @@
+openapi: 3.1.0
+info:
+  title: API Observatory
+  version: 1.0.0
+  description: |
+    Monitors HTTP endpoints and reports their availability and latency.
+
+    Conventions:
+    - JSON request and response bodies.
+    - Timestamps in RFC 3339 format with a UTC offset. The offset is not
+      fixed: stored times come in the database session's time zone, computed
+      ones (such as analytics `metrics.from`) in UTC. Compare them as
+      instants, never as strings.
+    - Resources are identified by UUIDs.
+    - Errors return `{"error": "<message>"}` (see `Error`).
+    - Every response carries `X-Request-ID`. A client may send its own ID
+      (1–64 characters from `A-Za-z0-9._-`); otherwise the server generates
+      one. Quote it when reporting a problem: it finds the request's logs.
+    - Request bodies are limited to 1 MiB; unknown fields are rejected.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+# No authentication yet (planned for M5): every operation is public. Deploy
+# the API on a trusted network until then.
+security: []
+
+tags:
+  - name: Monitors
+    description: HTTP endpoints to probe on a schedule.
+  - name: Results
+    description: Probe results and the analytics computed from them.
+  - name: Health
+    description: Liveness and readiness checks for orchestrators.
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      summary: Liveness
+      description: |
+        Reports that the process is running. Checks no dependencies: a
+        restart would not fix an unavailable database (see `/readyz`).
+      operationId: getLiveness
+      responses:
+        "200":
+          description: The process is running.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+              example:
+                status: ok
+
+  /readyz:
+    get:
+      tags: [Health]
+      summary: Readiness
+      description: Reports whether PostgreSQL answers within 2 seconds.
+      operationId: getReadiness
+      responses:
+        "200":
+          description: Ready to serve requests.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+              example:
+                status: ready
+        "503":
+          description: PostgreSQL is unavailable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+              example:
+                status: not_ready
+
+  /api/v1/monitors:
+    get:
+      tags: [Monitors]
+      summary: List monitors
+      description: Returns all monitors. Not paginated yet.
+      operationId: listMonitors
+      responses:
+        "200":
+          description: All monitors; an empty array when there are none.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Monitor"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Monitors]
+      summary: Create a monitor
+      operationId: createMonitor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMonitorRequest"
+            example:
+              name: Example homepage
+              url: https://example.com/
+              interval_seconds: 60
+              timeout_ms: 5000
+      responses:
+        "201":
+          description: Created. The first probe is due immediately.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+        "400":
+          description: |
+            `invalid JSON body` (malformed, unknown field, more than one
+            object, or over 1 MiB) or `invalid monitor fields` (a field
+            outside its limits).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid monitor fields
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/monitors/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Monitors]
+      summary: Get a monitor
+      operationId: getMonitor
+      responses:
+        "200":
+          description: The monitor.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+        "400":
+          $ref: "#/components/responses/InvalidMonitorID"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Monitors]
+      summary: Replace a monitor
+      description: |
+        Replaces every editable field: all of them are required, `enabled`
+        included. Changing the interval does not move the next run.
+      operationId: updateMonitor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMonitorRequest"
+      responses:
+        "200":
+          description: The updated monitor.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+        "400":
+          description: |
+            `invalid monitor ID`, `invalid JSON body` or
+            `invalid monitor fields` (including a missing `enabled`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Monitors]
+      summary: Delete a monitor
+      description: Deletes the monitor and all of its probe results.
+      operationId: deleteMonitor
+      responses:
+        "204":
+          description: Deleted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/InvalidMonitorID"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/monitors/{id}/results:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Results]
+      summary: List probe results
+      description: Probe results of one monitor, newest first.
+      operationId: listProbeResults
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: One page of results.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeResultPage"
+        "400":
+          description: |
+            `invalid monitor ID`, `limit must be between 1 and 100` or
+            `offset must be a non-negative integer`.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/monitors/{id}/analytics:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Results]
+      summary: Availability and latency analytics
+      description: |
+        Totals for the range plus availability and latency timelines in
+        fixed buckets. Without `from` and `to`, covers the last 24 hours.
+        The range is at most 7 days and at most 1000 buckets.
+
+        The default response (24 h in 5-minute buckets) holds 288 buckets
+        per timeline, about 95 KB; request a larger `bucket` for overviews.
+      operationId: getAnalytics
+      parameters:
+        - name: from
+          in: query
+          description: Range start, inclusive. Required together with `to`.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Range end, exclusive. Required together with `from`.
+          schema:
+            type: string
+            format: date-time
+        - name: bucket
+          in: query
+          description: Bucket size as a Go duration, from `1m` to `24h`.
+          schema:
+            type: string
+            default: 5m
+            examples: [1m, 15m, 1h]
+      responses:
+        "200":
+          description: Analytics for the range.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Analytics"
+        "400":
+          description: |
+            `invalid monitor ID`, or an invalid range or bucket, e.g.
+            `from and to must be provided together`,
+            `from must be before to`,
+            `analytics range must not exceed 7 days`,
+            `bucket must be between 1m and 24h`,
+            `analytics request exceeds 1000 buckets`.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: analytics range must not exceed 7 days
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  headers:
+    RequestID:
+      description: Request ID, echoed from the request or generated.
+      schema:
+        type: string
+
+  parameters:
+    MonitorID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    InvalidMonitorID:
+      description: "`invalid monitor ID`: the ID is not a UUID."
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: invalid monitor ID
+    MonitorNotFound:
+      description: "`monitor not found`."
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: monitor not found
+    InternalError:
+      description: |
+        Unexpected server error. The message names the failed operation;
+        the cause is only in the server logs, under the request ID.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: failed to list monitors
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human-readable message; not meant for parsing.
+
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready, not_ready]
+
+    Monitor:
+      type: object
+      required:
+        - id
+        - name
+        - url
+        - interval_seconds
+        - timeout_ms
+        - enabled
+        - next_run_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        interval_seconds:
+          type: integer
+        timeout_ms:
+          type: integer
+        enabled:
+          type: boolean
+          description: Disabled monitors are never probed.
+        next_run_at:
+          type: string
+          format: date-time
+          description: When the monitor is next due for a probe.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateMonitorRequest:
+      type: object
+      additionalProperties: false
+      required: [name, url]
+      properties:
+        name:
+          $ref: "#/components/schemas/MonitorName"
+        url:
+          $ref: "#/components/schemas/MonitorURL"
+        interval_seconds:
+          $ref: "#/components/schemas/IntervalSeconds"
+        timeout_ms:
+          $ref: "#/components/schemas/TimeoutMs"
+        enabled:
+          type: boolean
+          default: true
+
+    UpdateMonitorRequest:
+      type: object
+      additionalProperties: false
+      required: [name, url, interval_seconds, timeout_ms, enabled]
+      properties:
+        name:
+          $ref: "#/components/schemas/MonitorName"
+        url:
+          $ref: "#/components/schemas/MonitorURL"
+        interval_seconds:
+          $ref: "#/components/schemas/IntervalSeconds"
+        timeout_ms:
+          $ref: "#/components/schemas/TimeoutMs"
+        enabled:
+          type: boolean
+
+    MonitorName:
+      type: string
+      minLength: 1
+      maxLength: 120
+      description: Must not be blank; surrounding whitespace is trimmed.
+
+    MonitorURL:
+      type: string
+      format: uri
+      description: |
+        An absolute `http` or `https` URL. It is accepted even if it points
+        to a private address; such probes then fail with an error result,
+        since the prober only connects to public addresses.
+      examples: [https://example.com/health]
+
+    IntervalSeconds:
+      type: integer
+      minimum: 30
+      maximum: 86400
+      default: 60
+
+    TimeoutMs:
+      type: integer
+      minimum: 500
+      maximum: 30000
+      default: 5000
+
+    ProbeResult:
+      type: object
+      required: [id, monitor_id, status, latency_ms, checked_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        monitor_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [success, failure]
+          description: "`success` means a 2xx or 3xx response in time."
+        status_code:
+          type: integer
+          description: HTTP status code; absent when no response arrived.
+        latency_ms:
+          type: integer
+        error_message:
+          type: string
+          description: |
+            Why the probe failed; absent on success. Never contains the
+            monitor URL.
+        checked_at:
+          type: string
+          format: date-time
+
+    ProbeResultPage:
+      type: object
+      required: [data, limit, offset]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProbeResult"
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    Analytics:
+      type: object
+      required: [metrics, availability_timeline, latency_timeline, bucket]
+      properties:
+        metrics:
+          $ref: "#/components/schemas/MonitorMetrics"
+        availability_timeline:
+          type: array
+          items:
+            $ref: "#/components/schemas/AvailabilityBucket"
+        latency_timeline:
+          type: array
+          items:
+            $ref: "#/components/schemas/LatencyBucket"
+        bucket:
+          type: string
+          description: Bucket size as a Go duration, e.g. `5m0s`.
+
+    MonitorMetrics:
+      type: object
+      required:
+        - monitor_id
+        - from
+        - to
+        - total_checks
+        - success_checks
+        - failed_checks
+        - success_rate
+        - latency
+      properties:
+        monitor_id:
+          type: string
+          format: uuid
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        total_checks:
+          type: integer
+        success_checks:
+          type: integer
+        failed_checks:
+          type: integer
+        success_rate:
+          type: [number, "null"]
+          description: Percentage from 0 to 100; null without checks.
+        latency:
+          oneOf:
+            - $ref: "#/components/schemas/LatencyMetrics"
+            - type: "null"
+          description: Null without checks.
+
+    LatencyMetrics:
+      type: object
+      required: [sample_count, average_ms, min_ms, max_ms, p50_ms, p95_ms, p99_ms]
+      properties:
+        sample_count:
+          type: integer
+        average_ms:
+          type: number
+        min_ms:
+          type: integer
+        max_ms:
+          type: integer
+        p50_ms:
+          type: number
+        p95_ms:
+          type: number
+        p99_ms:
+          type: number
+
+    AvailabilityBucket:
+      type: object
+      required: [from, to, total_checks, success_checks, failed_checks, availability_rate]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        total_checks:
+          type: integer
+        success_checks:
+          type: integer
+        failed_checks:
+          type: integer
+        availability_rate:
+          type: [number, "null"]
+          description: Percentage from 0 to 100; null for an empty bucket.
+
+    LatencyBucket:
+      type: object
+      description: All values are 0 for an empty bucket.
+      required: [from, to, sample_count, average_ms, min_ms, max_ms, p50_ms, p95_ms, p99_ms]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        sample_count:
+          type: integer
+        average_ms:
+          type: number
+        min_ms:
+          type: integer
+        max_ms:
+          type: integer
+        p50_ms:
+          type: number
+        p95_ms:
+          type: number
+        p99_ms:
+          type: number

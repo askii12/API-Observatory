@@ -1,0 +1,11 @@
+# Lint configuration for openapi.yaml (see docs/api/README.md).
+extends:
+  - recommended
+rules:
+  # The health checks and the monitor list take no input, so they have no
+  # client errors to document.
+  operation-4xx-response: off
+  # The project has no license file yet.
+  info-license: off
+  # Only a local development server is listed until a deployment exists.
+  no-server-example.com: off

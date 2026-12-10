@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-10: M0–M3 are done except the OpenAPI contract (M1). Notes in italics record where the implementation differs from the item's wording.
+Status as of 2026-12-10: M0–M3 are done. Notes in italics record where the implementation differs from the item's wording.
 
 ## M0 — Foundation
 - [x] Confirm repository baseline and Go version — *`go.mod` requires Go 1.26; CI and Docker build with Go 1.27*
@@ -16,7 +16,7 @@ Status as of 2026-12-10: M0–M3 are done except the OpenAPI contract (M1). Note
 - [x] Add PostgreSQL migrations
 - [x] Implement repository
 - [x] Implement create/list/get/update/delete use cases — *in the HTTP handlers over the repository; no separate service layer, as the logic is still thin*
-- [ ] Add HTTP handlers and OpenAPI contract — *handlers done; the OpenAPI specification is not written yet. `docs/api/README.md` describes an error envelope `{"error":{"code","message"}}`, while the API returns `{"error":"message"}`: the specification has to settle this*
+- [x] Add HTTP handlers and OpenAPI contract — *`docs/api/openapi.yaml` describes the API as implemented, errors included (`{"error":"message"}`); a test keeps its paths in sync with the router*
 - [x] Add unit and integration tests
 
 ## M2 — Probe execution

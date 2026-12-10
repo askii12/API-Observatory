@@ -55,7 +55,7 @@ api-observatory/
 ├── web/                      # Future React application
 ├── docs/
 │   ├── adr/                  # Architecture Decision Records
-│   ├── api/                  # API contracts
+│   ├── api/                  # API contract (openapi.yaml)
 │   ├── product/              # Product requirements
 │   └── runbooks/             # Operational procedures
 ├── scripts/                  # Developer scripts
