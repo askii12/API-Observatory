@@ -82,7 +82,7 @@ func run() error {
 	startupCtx, cancelStartup := context.WithTimeout(ctx, startupTimeout)
 	defer cancelStartup()
 
-	db, err := postgres.Open(startupCtx, cfg.DatabaseURL)
+	db, err := postgres.Open(startupCtx, cfg.DatabaseURL, otel.GetTracerProvider())
 	if err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}

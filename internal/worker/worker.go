@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/askii12/api-observatory/internal/domain"
 )
 
@@ -21,6 +23,7 @@ type Worker struct {
 	handler   MonitorHandler
 	logger    *slog.Logger
 	metrics   *Metrics
+	tracer    trace.Tracer
 
 	// lastPoll is the Unix time in nanoseconds when the poll loop last
 	// completed a poll; see CheckHealth.
@@ -62,6 +65,7 @@ func New(
 		handler:   handler,
 		logger:    logger.With("worker_id", config.WorkerID),
 		metrics:   metrics,
+		tracer:    defaultTracer(),
 	}
 	// Count startup as activity, so the worker is healthy before its first
 	// poll completes.
@@ -202,9 +206,7 @@ func (w *Worker) processBatch(ctx context.Context, monitors []domain.Monitor) {
 		wg.Go(func() {
 			defer w.metrics.inFlight.Dec()
 
-			if err := w.processMonitor(ctx, monitor); err != nil {
-				w.logMonitorError(ctx, monitor, err)
-			}
+			w.traceMonitor(ctx, monitor)
 		})
 	}
 
@@ -300,6 +302,7 @@ func (w *Worker) logMonitorError(
 		"process monitor failed",
 		"monitor_id", monitor.ID,
 		"error", err,
+		traceIDAttr(ctx),
 	)
 }
 

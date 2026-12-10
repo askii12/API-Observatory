@@ -31,7 +31,7 @@ func openEmptySchema(t *testing.T) *sql.DB {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	admin, err := Open(ctx, dsn)
+	admin, err := Open(ctx, dsn, nil)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
@@ -59,7 +59,7 @@ func openEmptySchema(t *testing.T) *sql.DB {
 	query.Set("search_path", schema)
 	parsed.RawQuery = query.Encode()
 
-	db, err := Open(ctx, parsed.String())
+	db, err := Open(ctx, parsed.String(), nil)
 	if err != nil {
 		t.Fatalf("open schema %s: %v", schema, err)
 	}

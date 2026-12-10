@@ -86,7 +86,7 @@ All variables, defaults and validation rules: [internal/config/README.md](intern
 docker compose --profile app up -d --build
 ```
 
-This builds the API and worker images and starts them with PostgreSQL; the API listens on `http://localhost:8080`. Add `--profile monitoring` to also start Prometheus on `http://localhost:9090` ([deploy/prometheus/README.md](deploy/prometheus/README.md)). Without `--profile app`, Compose starts only PostgreSQL, as in the steps above. Stop with `docker compose --profile app down`. Details: [deploy/docker/README.md](deploy/docker/README.md).
+This builds the API and worker images and starts them with PostgreSQL; the API listens on `http://localhost:8080`. Add `--profile monitoring` to also start Prometheus on `http://localhost:9090` and Jaeger on `http://localhost:16686` ([deploy/prometheus/README.md](deploy/prometheus/README.md)). Without `--profile app`, Compose starts only PostgreSQL, as in the steps above. Stop with `docker compose --profile app down`. Details: [deploy/docker/README.md](deploy/docker/README.md).
 
 ## Development commands
 

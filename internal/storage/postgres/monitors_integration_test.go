@@ -23,7 +23,7 @@ func setupIntegrationDB(t *testing.T) (*sql.DB, *MonitorRepository) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	db, err := Open(ctx, dsn)
+	db, err := Open(ctx, dsn, nil)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}

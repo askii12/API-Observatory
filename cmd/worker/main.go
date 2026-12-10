@@ -9,11 +9,14 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/metrics"
 	"github.com/askii12/api-observatory/internal/probe"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
+	"github.com/askii12/api-observatory/internal/tracing"
 	"github.com/askii12/api-observatory/internal/worker"
 )
 
@@ -45,12 +48,20 @@ func run() error {
 	// through the configured handler.
 	slog.SetDefault(logger)
 
+	shutdownTracing, err := tracing.Setup(context.Background(), cfg.Tracing, "api-observatory-worker", logger)
+	if err != nil {
+		return err
+	}
+	// Deferred before the database, so it runs after the worker has stopped:
+	// spans of the last probes are flushed.
+	defer tracing.Flush(shutdownTracing, logger)
+
 	startupCtx, startupCancel := context.WithTimeout(
 		context.Background(),
 		10*time.Second,
 	)
 
-	db, err := postgres.Open(startupCtx, cfg.DatabaseURL)
+	db, err := postgres.Open(startupCtx, cfg.DatabaseURL, otel.GetTracerProvider())
 	startupCancel()
 
 	if err != nil {
@@ -118,6 +129,7 @@ func run() error {
 		"lease_duration", cfg.Worker.LeaseDuration,
 		"shutdown_timeout", cfg.Worker.ShutdownTimeout,
 		"metrics_addr", cfg.MetricsAddr,
+		"tracing", cfg.Tracing.Enabled,
 		"log_level", cfg.Log.Level.String(),
 	)
 

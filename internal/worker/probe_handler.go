@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/askii12/api-observatory/internal/domain"
 	"github.com/askii12/api-observatory/internal/probe"
 )
@@ -14,6 +16,7 @@ type ProbeHandler struct {
 	engine  probe.Engine
 	results domain.ProbeResultRepository
 	metrics *Metrics
+	tracer  trace.Tracer
 }
 
 // NewProbeHandler creates a handler that probes a monitor and saves the
@@ -39,6 +42,7 @@ func NewProbeHandler(
 		engine:  engine,
 		results: results,
 		metrics: metrics,
+		tracer:  defaultTracer(),
 	}, nil
 }
 
@@ -47,7 +51,7 @@ func (h *ProbeHandler) Handle(
 	monitor domain.Monitor,
 ) error {
 	started := time.Now()
-	result := h.engine.Check(ctx, monitor)
+	result := h.traceProbe(ctx, monitor)
 	h.metrics.probeDuration.Observe(time.Since(started).Seconds())
 	h.metrics.probes.WithLabelValues(string(result.Status)).Inc()
 

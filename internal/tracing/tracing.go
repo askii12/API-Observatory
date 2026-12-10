@@ -4,8 +4,10 @@
 // When it is off, the global tracer provider stays OpenTelemetry's no-op
 // provider: instrumented code still runs, and spans cost almost nothing.
 //
-// Instrumented packages take a trace.TracerProvider, so tests can pass a
-// recording provider; entry points pass otel.GetTracerProvider().
+// The HTTP middleware and postgres.Open take a trace.TracerProvider, and entry
+// points pass otel.GetTracerProvider(). The worker, whose constructor already
+// takes many arguments, uses the global provider directly, and its tests set
+// a recording tracer on the struct.
 package tracing
 
 import (
@@ -18,7 +20,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"github.com/askii12/api-observatory/internal/config"
 )

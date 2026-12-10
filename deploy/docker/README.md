@@ -23,7 +23,7 @@ The worker has no HTTP server and no health check. It survives database errors a
 
 ## Compose
 
-`docker compose --profile app up -d --build` starts PostgreSQL, the API and the worker. Add `--profile monitoring` for Prometheus (see `deploy/prometheus/README.md`). The application services are in the `app` profile so that `docker compose up -d` still starts only PostgreSQL for local development.
+`docker compose --profile app up -d --build` starts PostgreSQL, the API and the worker. Add `--profile monitoring` for Prometheus and Jaeger (see `deploy/prometheus/README.md`). The application services are in the `app` profile so that `docker compose up -d` still starts only PostgreSQL for local development.
 
 - The API waits for PostgreSQL to be healthy and applies migrations on startup.
 - The worker waits for the API to be healthy, which means the schema exists.

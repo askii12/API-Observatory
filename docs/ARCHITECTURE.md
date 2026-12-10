@@ -107,8 +107,11 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 OpenTelemetry tracing, exported over OTLP/HTTP. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; then the processes install a global tracer provider (`internal/tracing`), and otherwise OpenTelemetry's no-op provider makes instrumentation nearly free.
 
 - API: one server span per request (`Trace` middleware), named after the route pattern (`GET /api/v1/monitors/{id}`), with method, path, `http.route` and status code. Only `5xx` marks a span as failed. A W3C `traceparent` header from the caller is continued.
-- Logs: request records and handler logs carry `trace_id`, so a trace can be found from a log line and back.
+- Worker: one trace per processed monitor (`process monitor`, a new root even though monitors are claimed in batches), with `monitor.id` and `worker.id`. Child spans: `probe` (`probe.status`, latency, response status code) and the queries saving the result and settling the lease. A failed probe (endpoint down) is a result, not a span error; a lost lease is not an error either. The probe request carries no trace headers: monitored endpoints are third-party, and the probe must send exactly the request the monitor describes. The monitor URL is never recorded, since its query string may hold credentials.
+- Database: a client span per query (pgx `QueryTracer`, `internal/storage/postgres`), named after the SQL command (`SELECT`, `UPDATE`), with the parameterized SQL text; argument values are never recorded. Only queries inside an existing trace get a span, so the worker's claim polls and migrations do not create one-span traces.
+- Logs: API request and handler logs, and worker failure logs, carry `trace_id`, so a trace can be found from a log line and back.
 - Spans are flushed at shutdown with a 5 s deadline; an unreachable collector is logged as a warning and never stops the process.
+- Compose: the `monitoring` profile includes Jaeger (UI on `http://localhost:16686`, traces in memory). See `deploy/prometheus/README.md`, "Traces".
 
 ### Metrics
 
