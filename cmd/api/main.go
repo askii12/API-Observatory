@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/askii12/api-observatory/internal/config"
+	"github.com/askii12/api-observatory/internal/domain"
 	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/metrics"
 	"github.com/askii12/api-observatory/internal/notify"
@@ -33,6 +34,16 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		if err := runHealthcheck(); err != nil {
 			fmt.Fprintln(os.Stderr, "healthcheck failed:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// "api create-key -name <name> -role admin" creates an API key and prints
+	// it once; it is how the first admin key is made (ADR-0006).
+	if len(os.Args) > 1 && os.Args[1] == "create-key" {
+		if err := runCreateKey(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "create-key failed:", err)
 			os.Exit(1)
 		}
 		return
@@ -161,6 +172,7 @@ func newRouter(db *sql.DB) http.Handler {
 	analyticsRepo := postgres.NewAnalyticsRepository(db)
 	incidentRepo := postgres.NewIncidentRepository(db)
 	channelRepo := postgres.NewNotificationChannelRepository(db)
+	apiKeyRepo := postgres.NewAPIKeyRepository(db)
 
 	// Initialize handlers.
 	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
@@ -181,40 +193,43 @@ func newRouter(db *sql.DB) http.Handler {
 			notify.NewWebhookSender(probe.NewSafeHTTP(nil).Client, notify.DefaultTimeout),
 		),
 	)
+	apiKeyHandler := httptransport.NewAPIKeyHandler(apiKeyRepo)
 	healthHandler := httptransport.NewHealthHandler(db)
+	authn := httptransport.NewAuthenticator(apiKeyRepo)
 
 	mux := http.NewServeMux()
 
-	// Health endpoints.
 	mux.HandleFunc("GET /healthz", healthHandler.Live)
+	// Health endpoints are open: orchestrators call them without credentials.
 	mux.HandleFunc("GET /readyz", healthHandler.Ready)
 
-	// Monitor endpoints.
-	mux.HandleFunc("POST /api/v1/monitors", monitorHandler.Create)
-	mux.HandleFunc("GET /api/v1/monitors", monitorHandler.List)
-	mux.HandleFunc("GET /api/v1/monitors/{id}", monitorHandler.Get)
-	mux.HandleFunc("PUT /api/v1/monitors/{id}", monitorHandler.Update)
-	mux.HandleFunc("DELETE /api/v1/monitors/{id}", monitorHandler.Delete)
-	mux.HandleFunc(
-		"GET /api/v1/monitors/{id}/results",
-		probeResultHandler.List,
-	)
-	mux.HandleFunc(
-		"GET /api/v1/monitors/{id}/analytics",
-		analyticsHandler.Get,
-	)
-	mux.HandleFunc(
-		"GET /api/v1/monitors/{id}/incidents",
-		incidentHandler.ListByMonitor,
-	)
-	mux.HandleFunc("GET /api/v1/incidents", incidentHandler.List)
+	// Every API route states the role it needs (ADR-0006).
+	route := func(pattern string, role domain.Role, handler http.HandlerFunc) {
+		mux.Handle(pattern, authn.Require(role, handler))
+	}
+	viewer, admin := domain.RoleViewer, domain.RoleAdmin
 
-	mux.HandleFunc("GET /api/v1/notification-channels", channelHandler.List)
-	mux.HandleFunc("POST /api/v1/notification-channels", channelHandler.Create)
-	mux.HandleFunc("GET /api/v1/notification-channels/{id}", channelHandler.Get)
-	mux.HandleFunc("PUT /api/v1/notification-channels/{id}", channelHandler.Update)
-	mux.HandleFunc("DELETE /api/v1/notification-channels/{id}", channelHandler.Delete)
-	mux.HandleFunc("POST /api/v1/notification-channels/{id}/test", channelHandler.Test)
+	// Monitor endpoints.
+	route("POST /api/v1/monitors", admin, monitorHandler.Create)
+	route("GET /api/v1/monitors", viewer, monitorHandler.List)
+	route("GET /api/v1/monitors/{id}", viewer, monitorHandler.Get)
+	route("PUT /api/v1/monitors/{id}", admin, monitorHandler.Update)
+	route("DELETE /api/v1/monitors/{id}", admin, monitorHandler.Delete)
+	route("GET /api/v1/monitors/{id}/results", viewer, probeResultHandler.List)
+	route("GET /api/v1/monitors/{id}/analytics", viewer, analyticsHandler.Get)
+	route("GET /api/v1/monitors/{id}/incidents", viewer, incidentHandler.ListByMonitor)
+	route("GET /api/v1/incidents", viewer, incidentHandler.List)
+
+	route("GET /api/v1/notification-channels", admin, channelHandler.List)
+	route("POST /api/v1/notification-channels", admin, channelHandler.Create)
+	route("GET /api/v1/notification-channels/{id}", admin, channelHandler.Get)
+	route("PUT /api/v1/notification-channels/{id}", admin, channelHandler.Update)
+	route("DELETE /api/v1/notification-channels/{id}", admin, channelHandler.Delete)
+	route("POST /api/v1/notification-channels/{id}/test", admin, channelHandler.Test)
+
+	route("GET /api/v1/api-keys", admin, apiKeyHandler.List)
+	route("POST /api/v1/api-keys", admin, apiKeyHandler.Create)
+	route("DELETE /api/v1/api-keys/{id}", admin, apiKeyHandler.Delete)
 
 	return mux
 }

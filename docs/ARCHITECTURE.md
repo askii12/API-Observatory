@@ -50,6 +50,7 @@ flowchart LR
 - `incidents`: periods during which a monitor kept failing; at most one open per monitor (ADR-0004).
 - `notification_channels`: webhook targets; every enabled channel receives every incident (ADR-0004). The signing secret is stored but never returned by the API.
 - `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker. Sent and failed rows are deleted after `RETENTION_NOTIFICATIONS` (30 days); incidents are kept.
+- `api_keys`: API keys with their role (`admin` or `viewer`), stored as SHA-256 hashes; the key itself is shown once, when created (ADR-0006).
 
 ### Redis (deferred)
 Do not add Redis until a concrete need exists, such as distributed scheduling, queue buffering, or shared rate limiting. PostgreSQL-backed scheduling is sufficient for the first single-instance milestone.
@@ -216,7 +217,8 @@ Worker (`cmd/worker`):
 - Do not forward ambient credentials, cookies, or internal headers.
 - Sanitize error messages and never log authorization headers or secrets.
 - Webhook delivery uses the same protections as probes (`probe.SafeHTTP`: public addresses only, the validated IP is dialed, no redirects, no proxy) and a 10 s timeout. Requests carry the monitor's ID and name, never its URL. The channel secret is write-only in the API and only signs requests (HMAC-SHA256); delivery errors are stored and logged without the channel URL.
-- Apply rate limits and authentication before public deployment.
+- Every `/api/v1` request is authenticated with an API key (`Authorization: Bearer`) and each route states the role it needs, `admin` or `viewer` (ADR-0006). Health checks and the metrics server stay open; keep the metrics port off public networks. Request logs and spans carry the key ID, never the key.
+- Apply rate limits before public deployment.
 
 ## 8. Deployment topology
 

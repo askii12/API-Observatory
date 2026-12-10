@@ -44,7 +44,7 @@ Status as of 2026-12-10: M0–M3 are done. Notes in italics record where the imp
 - [ ] React + TypeScript dashboard
 - [ ] Availability and latency charts — *the analytics API (`/api/v1/monitors/{id}/analytics`) already returns the timelines*
 - [ ] Monitor detail and history views
-- [ ] Authentication and RBAC
+- [x] Authentication and RBAC — *API keys with `admin` and `viewer` roles (ADR-0006); user accounts and dashboard login come with the dashboard*
 
 ## M6 — Advanced capabilities
 - [ ] Multi-location probes

@@ -6,17 +6,21 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
 
 const openAPIPath = "../../docs/api/openapi.yaml"
 
-// specOperations returns "METHOD /path" for every operation in the OpenAPI
-// document. A line scan is enough for the document's fixed layout (paths at
-// two spaces, methods at four) and avoids a YAML dependency.
-func specOperations(t *testing.T) []string {
+// publicRole marks operations that need no API key.
+const publicRole = "public"
+
+// specOperations maps "METHOD /path" of every operation in the OpenAPI
+// document to the role it requires: its x-required-role, or publicRole for
+// "security: []". A line scan is enough for the document's fixed layout
+// (paths at two spaces, methods at four, their fields at six) and avoids a
+// YAML dependency.
+func specOperations(t *testing.T) map[string]string {
 	t.Helper()
 
 	file, err := os.Open(openAPIPath)
@@ -27,9 +31,10 @@ func specOperations(t *testing.T) []string {
 
 	pathLine := regexp.MustCompile(`^  (/\S*):$`)
 	methodLine := regexp.MustCompile(`^    (get|put|post|delete|patch|head|options):$`)
+	roleLine := regexp.MustCompile(`^      x-required-role: (\w+)$`)
 
-	var operations []string
-	inPaths, currentPath := false, ""
+	operations := map[string]string{}
+	inPaths, currentPath, currentOperation := false, "", ""
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -45,7 +50,12 @@ func specOperations(t *testing.T) []string {
 			currentPath = pathLine.FindStringSubmatch(line)[1]
 		case methodLine.MatchString(line):
 			method := strings.ToUpper(methodLine.FindStringSubmatch(line)[1])
-			operations = append(operations, method+" "+currentPath)
+			currentOperation = method + " " + currentPath
+			operations[currentOperation] = ""
+		case roleLine.MatchString(line):
+			operations[currentOperation] = roleLine.FindStringSubmatch(line)[1]
+		case line == "      security: []":
+			operations[currentOperation] = publicRole
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -58,9 +68,10 @@ func specOperations(t *testing.T) []string {
 	return operations
 }
 
-// routerPatterns returns the patterns registered in newRouter, read from
-// this package's source: http.ServeMux cannot list its patterns.
-func routerPatterns(t *testing.T) []string {
+// routerPatterns maps the patterns registered in newRouter to their role
+// (publicRole for mux.HandleFunc), read from this package's source:
+// http.ServeMux cannot list its patterns.
+func routerPatterns(t *testing.T) map[string]string {
 	t.Helper()
 
 	source, err := os.ReadFile("main.go")
@@ -68,11 +79,15 @@ func routerPatterns(t *testing.T) []string {
 		t.Fatalf("read main.go: %v", err)
 	}
 
-	registration := regexp.MustCompile(`mux\.HandleFunc\(\s*"([A-Z]+ /[^"]*)"`)
+	open := regexp.MustCompile(`mux\.HandleFunc\(\s*"([A-Z]+ /[^"]*)"`)
+	protected := regexp.MustCompile(`route\(\s*"([A-Z]+ /[^"]*)",\s*(\w+),`)
 
-	var patterns []string
-	for _, match := range registration.FindAllStringSubmatch(string(source), -1) {
-		patterns = append(patterns, match[1])
+	patterns := map[string]string{}
+	for _, match := range open.FindAllStringSubmatch(string(source), -1) {
+		patterns[match[1]] = publicRole
+	}
+	for _, match := range protected.FindAllStringSubmatch(string(source), -1) {
+		patterns[match[1]] = match[2]
 	}
 	if len(patterns) == 0 {
 		t.Fatal("no routes found in main.go")
@@ -89,7 +104,7 @@ func TestOpenAPIOperationsAreRouted(t *testing.T) {
 		t.Fatal("newRouter does not return a *http.ServeMux")
 	}
 
-	for _, operation := range specOperations(t) {
+	for operation := range specOperations(t) {
 		method, path, _ := strings.Cut(operation, " ")
 		concrete := strings.ReplaceAll(path, "{id}", "00000000-0000-0000-0000-000000000000")
 
@@ -104,9 +119,14 @@ func TestOpenAPIOperationsAreRouted(t *testing.T) {
 func TestRoutesAreDocumented(t *testing.T) {
 	documented := specOperations(t)
 
-	for _, pattern := range routerPatterns(t) {
-		if !slices.Contains(documented, pattern) {
+	for pattern, role := range routerPatterns(t) {
+		documentedRole, ok := documented[pattern]
+		switch {
+		case !ok:
 			t.Errorf("route %q is missing from %s", pattern, openAPIPath)
+		case documentedRole != role:
+			t.Errorf("route %q requires %q, but %s documents %q (x-required-role or security: [])",
+				pattern, role, openAPIPath, documentedRole)
 		}
 	}
 }

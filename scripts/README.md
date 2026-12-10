@@ -7,12 +7,14 @@ Local developer and maintenance scripts belong here.
 Sends a constant request rate to the API and prints latency percentiles per endpoint. Standard library only, plus the pgx driver for seeding.
 
 ```powershell
+$env:OBSERVATORY_API_KEY = go run ./cmd/api create-key -name loadtest -role admin
 go run ./scripts/loadtest -url http://127.0.0.1:8080 -rate 200 -duration 30s
 ```
 
 | Flag | Default | Description |
 |---|---|---|
 | `-url` | `http://localhost:8080` | API under test. Only localhost unless `-allow-non-local` is given: never point it at someone else's deployment |
+| `-api-key` | `$OBSERVATORY_API_KEY` | Admin API key: the run creates and deletes monitors. Prefer the variable, so the key stays out of shell history |
 | `-rate` | `100` | Requests per second |
 | `-duration` | `30s` | How long to send requests |
 | `-monitors` | `20` | Monitors created for the run |

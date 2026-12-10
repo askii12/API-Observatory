@@ -77,6 +77,12 @@ Requirements: Go (version declared in `go.mod`), Git, Docker Desktop with Compos
 3. Run the API: `go run ./cmd/api` (applies migrations on startup).
 4. Run the worker in another shell: `go run ./cmd/worker`.
 5. Check `http://localhost:8080/healthz`.
+6. Create an admin API key; it is printed once (ADR-0006):
+   `$env:OBSERVATORY_API_KEY = go run ./cmd/api create-key -name local -role admin`
+7. Call the API with it:
+   `Invoke-RestMethod http://localhost:8080/api/v1/monitors -Headers @{ Authorization = "Bearer $env:OBSERVATORY_API_KEY" }`
+
+Every `/api/v1` request needs a key; health checks and metrics do not. `admin` keys may do everything, `viewer` keys only read monitors, results and incidents. More keys are created and revoked through `/api/v1/api-keys` ([docs/api/openapi.yaml](docs/api/openapi.yaml)).
 
 All variables, defaults and validation rules: [internal/config/README.md](internal/config/README.md). `.env.example` lists them as a template.
 
@@ -86,7 +92,7 @@ All variables, defaults and validation rules: [internal/config/README.md](intern
 docker compose --profile app up -d --build
 ```
 
-This builds the API and worker images and starts them with PostgreSQL; the API listens on `http://localhost:8080`. Add `--profile monitoring` to also start Prometheus on `http://localhost:9090` and Jaeger on `http://localhost:16686` ([deploy/prometheus/README.md](deploy/prometheus/README.md)). Without `--profile app`, Compose starts only PostgreSQL, as in the steps above. Stop with `docker compose --profile app down`. Details: [deploy/docker/README.md](deploy/docker/README.md).
+This builds the API and worker images and starts them with PostgreSQL; the API listens on `http://localhost:8080`. Add `--profile monitoring` to also start Prometheus on `http://localhost:9090` and Jaeger on `http://localhost:16686` ([deploy/prometheus/README.md](deploy/prometheus/README.md)). Create the first key with `docker compose exec api /app/api create-key -name ops -role admin`. Without `--profile app`, Compose starts only PostgreSQL, as in the steps above. Stop with `docker compose --profile app down`. Details: [deploy/docker/README.md](deploy/docker/README.md).
 
 ## Development commands
 

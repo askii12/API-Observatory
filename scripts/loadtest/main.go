@@ -49,6 +49,7 @@ type options struct {
 	timeout       time.Duration
 	keepMonitors  bool
 	allowNonLocal bool
+	apiKey        string
 }
 
 func main() {
@@ -63,6 +64,7 @@ func main() {
 	flag.DurationVar(&opts.timeout, "timeout", 5*time.Second, "per-request timeout")
 	flag.BoolVar(&opts.keepMonitors, "keep", false, "keep the created monitors and results")
 	flag.BoolVar(&opts.allowNonLocal, "allow-non-local", false, "allow a -url that is not localhost")
+	flag.StringVar(&opts.apiKey, "api-key", os.Getenv("OBSERVATORY_API_KEY"), "admin API key (default $OBSERVATORY_API_KEY); it creates and deletes monitors")
 	flag.Parse()
 
 	if err := run(opts); err != nil {
@@ -86,7 +88,7 @@ func run(opts options) error {
 			MaxIdleConnsPerHost: opts.maxInFlight,
 		},
 	}
-	api := apiClient{base: strings.TrimRight(opts.baseURL, "/"), http: client}
+	api := apiClient{base: strings.TrimRight(opts.baseURL, "/"), http: client, apiKey: opts.apiKey}
 
 	runID := fmt.Sprintf("loadtest-%d", time.Now().Unix())
 	ids, err := api.createMonitors(ctx, runID, opts.monitors)
@@ -127,6 +129,8 @@ func validate(opts options) error {
 		return errors.New("-results must not be negative")
 	case opts.results > 0 && opts.databaseURL == "":
 		return errors.New("-results needs -database-url")
+	case opts.apiKey == "":
+		return errors.New("-api-key or OBSERVATORY_API_KEY is required: create one with \"api create-key -name loadtest -role admin\"")
 	}
 
 	parsed, err := url.Parse(opts.baseURL)
@@ -215,12 +219,23 @@ loop:
 }
 
 type apiClient struct {
-	base string
-	http *http.Client
+	base   string
+	http   *http.Client
+	apiKey string
+}
+
+// newRequest builds an authenticated request to the API.
+func (c apiClient) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	return req, nil
 }
 
 func (c apiClient) get(ctx context.Context, path string) (status int, latency time.Duration, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	req, err := c.newRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -249,7 +264,7 @@ func (c apiClient) createMonitors(ctx context.Context, runID string, count int) 
 			"enabled":          false,
 		})
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/v1/monitors", bytes.NewReader(body))
+		req, err := c.newRequest(ctx, http.MethodPost, "/api/v1/monitors", bytes.NewReader(body))
 		if err != nil {
 			return ids, err
 		}
@@ -277,7 +292,7 @@ func (c apiClient) createMonitors(ctx context.Context, runID string, count int) 
 func (c apiClient) deleteMonitors(ctx context.Context, ids []string) int {
 	deleted := 0
 	for _, id := range ids {
-		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.base+"/api/v1/monitors/"+id, nil)
+		req, err := c.newRequest(ctx, http.MethodDelete, "/api/v1/monitors/"+id, nil)
 		if err != nil {
 			continue
 		}

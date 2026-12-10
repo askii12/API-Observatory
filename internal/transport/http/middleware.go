@@ -21,6 +21,21 @@ var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type loggerContextKey struct{}
 
+type requestInfoContextKey struct{}
+
+// requestInfo collects what inner middleware learns about a request for the
+// record RequestLogger writes when it completes.
+type requestInfo struct {
+	apiKeyID string
+}
+
+// setAPIKeyID records the authenticated key for the request log record.
+func setAPIKeyID(ctx context.Context, id string) {
+	if info, ok := ctx.Value(requestInfoContextKey{}).(*requestInfo); ok {
+		info.apiKeyID = id
+	}
+}
+
 // RequestLogger assigns each request an ID, makes a logger carrying that ID
 // available to handlers through LoggerFromContext, and logs one record per
 // completed request.
@@ -46,7 +61,9 @@ func RequestLogger(logger *slog.Logger, next http.Handler) http.Handler {
 		if spanContext := trace.SpanContextFromContext(r.Context()); spanContext.IsValid() {
 			requestLogger = requestLogger.With("trace_id", spanContext.TraceID().String())
 		}
-		r = r.WithContext(context.WithValue(r.Context(), loggerContextKey{}, requestLogger))
+		info := &requestInfo{}
+		ctx := context.WithValue(r.Context(), loggerContextKey{}, requestLogger)
+		r = r.WithContext(context.WithValue(ctx, requestInfoContextKey{}, info))
 
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
@@ -68,8 +85,17 @@ func RequestLogger(logger *slog.Logger, next http.Handler) http.Handler {
 			slog.Int("status", recorder.status),
 			slog.Int64("duration_ms", time.Since(started).Milliseconds()),
 			slog.Int64("bytes", recorder.bytes),
+			// Empty (dropped) for unauthenticated requests.
+			apiKeyAttr(info.apiKeyID),
 		)
 	})
+}
+
+func apiKeyAttr(id string) slog.Attr {
+	if id == "" {
+		return slog.Attr{}
+	}
+	return slog.String("api_key_id", id)
 }
 
 // LoggerFromContext returns the request-scoped logger set by RequestLogger,

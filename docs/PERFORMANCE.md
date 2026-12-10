@@ -57,6 +57,7 @@ go run ./cmd/api
 In a second terminal:
 
 ```powershell
+$env:OBSERVATORY_API_KEY = go run ./cmd/api create-key -name loadtest -role admin
 go run ./scripts/loadtest -url http://127.0.0.1:18080 -rate 1000 -duration 30s -results 1440 -database-url "postgres://observatory:observatory_dev@localhost:5432/observatory_test?sslmode=disable"
 go tool pprof -top "http://127.0.0.1:19101/debug/pprof/profile?seconds=20"
 ```

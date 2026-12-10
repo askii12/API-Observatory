@@ -15,14 +15,17 @@ info:
       (1–64 characters from `A-Za-z0-9._-`); otherwise the server generates
       one. Quote it when reporting a problem: it finds the request's logs.
     - Request bodies are limited to 1 MiB; unknown fields are rejected.
+    - Every `/api/v1` request needs an API key: `Authorization: Bearer <key>`
+      (ADR-0006). Each operation names the role it needs in `x-required-role`;
+      `admin` may also do everything `viewer` may. Create the first admin key
+      with `api create-key -name <name> -role admin`. Health checks need no key.
 
 servers:
   - url: http://localhost:8080
     description: Local development
 
-# No authentication yet (planned for M5): every operation is public. Deploy
-# the API on a trusted network until then.
-security: []
+security:
+  - ApiKey: []
 
 tags:
   - name: Monitors
@@ -33,6 +36,8 @@ tags:
     description: Periods during which a monitor kept failing (see the alert fields of Monitor).
   - name: Notifications
     description: Channels that receive incident notifications.
+  - name: API keys
+    description: Keys that authenticate requests to the API.
   - name: Health
     description: Liveness and readiness checks for orchestrators.
 
@@ -45,6 +50,7 @@ paths:
         Reports that the process is running. Checks no dependencies: a
         restart would not fix an unavailable database (see `/readyz`).
       operationId: getLiveness
+      security: []
       responses:
         "200":
           description: The process is running.
@@ -64,6 +70,7 @@ paths:
       summary: Readiness
       description: Reports whether PostgreSQL answers within 2 seconds.
       operationId: getReadiness
+      security: []
       responses:
         "200":
           description: Ready to serve requests.
@@ -94,6 +101,7 @@ paths:
       summary: List monitors
       description: Returns all monitors. Not paginated yet.
       operationId: listMonitors
+      x-required-role: viewer
       responses:
         "200":
           description: All monitors; an empty array when there are none.
@@ -106,6 +114,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Monitor"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
     post:
@@ -123,6 +133,7 @@ paths:
               url: https://example.com/
               interval_seconds: 60
               timeout_ms: 5000
+      x-required-role: admin
       responses:
         "201":
           description: Created. The first probe is due immediately.
@@ -147,6 +158,10 @@ paths:
                 $ref: "#/components/schemas/Error"
               example:
                 error: invalid monitor fields
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -157,6 +172,7 @@ paths:
       tags: [Monitors]
       summary: Get a monitor
       operationId: getMonitor
+      x-required-role: viewer
       responses:
         "200":
           description: The monitor.
@@ -171,6 +187,8 @@ paths:
           $ref: "#/components/responses/InvalidMonitorID"
         "404":
           $ref: "#/components/responses/MonitorNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
     put:
@@ -189,6 +207,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/UpdateMonitorRequest"
+      x-required-role: admin
       responses:
         "200":
           description: The updated monitor.
@@ -212,6 +231,10 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           $ref: "#/components/responses/MonitorNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:
@@ -219,6 +242,7 @@ paths:
       summary: Delete a monitor
       description: Deletes the monitor and all of its probe results.
       operationId: deleteMonitor
+      x-required-role: admin
       responses:
         "204":
           description: Deleted.
@@ -229,6 +253,10 @@ paths:
           $ref: "#/components/responses/InvalidMonitorID"
         "404":
           $ref: "#/components/responses/MonitorNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -254,6 +282,7 @@ paths:
             type: integer
             minimum: 0
             default: 0
+      x-required-role: viewer
       responses:
         "200":
           description: One page of results.
@@ -277,6 +306,8 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           $ref: "#/components/responses/MonitorNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -292,6 +323,7 @@ paths:
         - $ref: "#/components/parameters/IncidentStatus"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
+      x-required-role: viewer
       responses:
         "200":
           $ref: "#/components/responses/IncidentPage"
@@ -299,6 +331,8 @@ paths:
           $ref: "#/components/responses/InvalidListParameters"
         "404":
           $ref: "#/components/responses/MonitorNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -312,11 +346,14 @@ paths:
         - $ref: "#/components/parameters/IncidentStatus"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
+      x-required-role: viewer
       responses:
         "200":
           $ref: "#/components/responses/IncidentPage"
         "400":
           $ref: "#/components/responses/InvalidListParameters"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -326,6 +363,7 @@ paths:
       summary: List notification channels
       description: All channels, newest first. Secrets are never returned.
       operationId: listNotificationChannels
+      x-required-role: admin
       responses:
         "200":
           description: The channels.
@@ -338,6 +376,10 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/NotificationChannel"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
     post:
@@ -353,6 +395,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/CreateNotificationChannelRequest"
+      x-required-role: admin
       responses:
         "201":
           description: The created channel, without its secret.
@@ -365,6 +408,10 @@ paths:
                 $ref: "#/components/schemas/NotificationChannel"
         "400":
           $ref: "#/components/responses/InvalidChannelBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -375,6 +422,7 @@ paths:
       tags: [Notifications]
       summary: Get a notification channel
       operationId: getNotificationChannel
+      x-required-role: admin
       responses:
         "200":
           description: The channel, without its secret.
@@ -389,6 +437,10 @@ paths:
           $ref: "#/components/responses/InvalidChannelID"
         "404":
           $ref: "#/components/responses/ChannelNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
     put:
@@ -404,6 +456,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/UpdateNotificationChannelRequest"
+      x-required-role: admin
       responses:
         "200":
           description: The updated channel, without its secret.
@@ -418,6 +471,10 @@ paths:
           $ref: "#/components/responses/InvalidChannelBody"
         "404":
           $ref: "#/components/responses/ChannelNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:
@@ -425,6 +482,7 @@ paths:
       summary: Delete a notification channel
       description: Deletes the channel and its notifications, delivered or not.
       operationId: deleteNotificationChannel
+      x-required-role: admin
       responses:
         "204":
           description: Deleted.
@@ -435,6 +493,10 @@ paths:
           $ref: "#/components/responses/InvalidChannelID"
         "404":
           $ref: "#/components/responses/ChannelNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -450,6 +512,7 @@ paths:
         result says why. Test events are not stored or retried. The request
         waits for the receiver, up to 10 seconds.
       operationId: testNotificationChannel
+      x-required-role: admin
       responses:
         "200":
           description: The delivery outcome.
@@ -464,6 +527,10 @@ paths:
           $ref: "#/components/responses/InvalidChannelID"
         "404":
           $ref: "#/components/responses/ChannelNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -501,6 +568,7 @@ paths:
             type: string
             default: 5m
             examples: [1m, 15m, 1h]
+      x-required-role: viewer
       responses:
         "200":
           description: Analytics for the range.
@@ -530,6 +598,143 @@ paths:
                 error: analytics range must not exceed 7 days
         "404":
           $ref: "#/components/responses/MonitorNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/api-keys:
+    get:
+      tags: [API keys]
+      summary: List API keys
+      description: Lists every key, newest first. The keys themselves are never returned.
+      operationId: listAPIKeys
+      x-required-role: admin
+      responses:
+        "200":
+          description: The keys.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/APIKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [API keys]
+      summary: Create an API key
+      description: |
+        Creates a key and returns it in `key`. This is the only time the key
+        is shown: only its hash is stored, so a lost key cannot be recovered,
+        only replaced.
+      operationId: createAPIKey
+      x-required-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAPIKeyRequest"
+            example:
+              name: ci
+              role: viewer
+      responses:
+        "201":
+          description: "Created. Not cached (`Cache-Control: no-store`)."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedAPIKey"
+        "400":
+          description: The body is not valid JSON or a field is invalid.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid API key fields
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/api-keys/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key ID.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [API keys]
+      summary: Revoke an API key
+      description: |
+        Deletes the key; requests with it are rejected from then on. The last
+        admin key cannot be deleted, so the API cannot be locked; to replace
+        it, create a new admin key first.
+      operationId: deleteAPIKey
+      x-required-role: admin
+      responses:
+        "204":
+          description: Deleted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          description: The ID is not a UUID.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid API key ID
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No key with this ID.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: API key not found
+        "409":
+          description: The key is the last admin key.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: cannot delete the last admin key
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -581,6 +786,7 @@ webhooks:
           application/json:
             schema:
               $ref: "#/components/schemas/WebhookPayload"
+      security: []
       responses:
         "200":
           description: Any 2xx status acknowledges the notification.
@@ -632,7 +838,38 @@ components:
         type: string
         enum: [open, resolved]
 
+  securitySchemes:
+    ApiKey:
+      type: http
+      scheme: bearer
+      description: An API key, `obs_` followed by 26 characters.
   responses:
+    Unauthorized:
+      description: The request has no API key, or the key is unknown or revoked.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+        WWW-Authenticate:
+          description: Always `Bearer realm="api-observatory"`.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: authentication required
+    Forbidden:
+      description: The key is valid, but its role does not allow the operation (see `x-required-role`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: insufficient role
     IncidentPage:
       description: One page of incidents.
       headers:
@@ -720,6 +957,60 @@ components:
             error: failed to list monitors
 
   schemas:
+    APIKeyRole:
+      type: string
+      enum: [admin, viewer]
+      description: |
+        `viewer` may read monitors, results, analytics and incidents.
+        `admin` may do everything, including notification channels and API keys.
+
+    APIKey:
+      type: object
+      required: [id, name, role, prefix, created_at, last_used_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          $ref: "#/components/schemas/APIKeyRole"
+        prefix:
+          type: string
+          description: The 8 characters after `obs_`, to tell keys apart.
+          example: K7Q2M4XA
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, "null"]
+          format: date-time
+          description: Last authenticated request, updated at most once a minute; null if never used.
+
+    CreateAPIKeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, role]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Identifies the key in the API and in request logs. Surrounding spaces are trimmed.
+        role:
+          $ref: "#/components/schemas/APIKeyRole"
+
+    CreatedAPIKey:
+      allOf:
+        - $ref: "#/components/schemas/APIKey"
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+              description: "The key, shown only in this response. Send it as `Authorization: Bearer <key>`."
+              pattern: "^obs_[A-Z2-7]{26}$"
+
     Error:
       type: object
       required: [error]

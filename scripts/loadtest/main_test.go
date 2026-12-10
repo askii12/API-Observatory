@@ -30,7 +30,7 @@ func TestPercentiles(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
-	valid := options{baseURL: "http://localhost:8080", rate: 10, duration: time.Second, monitors: 1, maxInFlight: 1}
+	valid := options{baseURL: "http://localhost:8080", rate: 10, duration: time.Second, monitors: 1, maxInFlight: 1, apiKey: "obs_test"}
 
 	tests := []struct {
 		name    string
@@ -43,6 +43,7 @@ func TestValidate(t *testing.T) {
 		{name: "remote host allowed", change: func(o *options) { o.baseURL = "https://staging.example.com"; o.allowNonLocal = true }},
 		{name: "results need database", change: func(o *options) { o.results = 100 }, wantErr: "-database-url"},
 		{name: "zero rate", change: func(o *options) { o.rate = 0 }, wantErr: "must be positive"},
+		{name: "API key required", change: func(o *options) { o.apiKey = "" }, wantErr: "api create-key"},
 	}
 
 	for _, tt := range tests {
