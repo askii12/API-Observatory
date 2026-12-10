@@ -324,3 +324,28 @@ func TestAnalyticsHandler_Get_MonitorNotFound(t *testing.T) {
 		t.Errorf("expected status 404, got %d", rec.Code)
 	}
 }
+
+func TestParseAnalyticsParameters_NormalizesToUTC(t *testing.T) {
+	req := httptest.NewRequest(
+		"GET",
+		"/analytics?from=2026-12-01T15:00:00%2B05:00&to=2026-12-01T17:00:00%2B05:00",
+		nil,
+	)
+
+	from, to, _, err := parseAnalyticsParameters(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	for name, value := range map[string]time.Time{"from": from, "to": to} {
+		if value.Location() != time.UTC {
+			t.Errorf("%s location = %v, want UTC", name, value.Location())
+		}
+	}
+	if got := from.Format(time.RFC3339); got != "2026-12-01T10:00:00Z" {
+		t.Errorf("from = %s, want the same instant in UTC", got)
+	}
+	if got := to.Format(time.RFC3339); got != "2026-12-01T12:00:00Z" {
+		t.Errorf("to = %s, want the same instant in UTC", got)
+	}
+}

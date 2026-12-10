@@ -7,10 +7,8 @@ info:
 
     Conventions:
     - JSON request and response bodies.
-    - Timestamps in RFC 3339 format with a UTC offset. The offset is not
-      fixed: stored times come in the database session's time zone, computed
-      ones (such as analytics `metrics.from`) in UTC. Compare them as
-      instants, never as strings.
+    - Timestamps in RFC 3339 format, always written in UTC (`Z`). Request
+      parameters may carry any offset.
     - Resources are identified by UUIDs.
     - Errors return `{"error": "<message>"}` (see `Error`).
     - Every response carries `X-Request-ID`. A client may send its own ID

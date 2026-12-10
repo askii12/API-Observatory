@@ -161,6 +161,10 @@ func parseAnalyticsParameters(
 		}
 	}
 
+	// Same instant, written as UTC: the response echoes from and to, and must
+	// not repeat the client's offset (see scanTimestampsInUTC in postgres).
+	from, to = from.UTC(), to.UTC()
+
 	// Validate time range.
 	if !from.Before(to) {
 		return time.Time{}, time.Time{}, 0,

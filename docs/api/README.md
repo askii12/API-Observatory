@@ -5,7 +5,7 @@ The HTTP API is versioned under `/api/v1` and specified in [`openapi.yaml`](open
 Conventions (details in the specification):
 
 - JSON request and response bodies; request bodies are limited to 1 MiB and unknown fields are rejected.
-- Timestamps in RFC 3339 format with a UTC offset that is not fixed: compare them as instants.
+- Timestamps in RFC 3339 format, always in UTC (`Z`) in responses; request parameters may carry any offset.
 - UUID resource identifiers.
 - Errors: `{"error": "<message>"}`. The message is for people, not for parsing.
 - Every response carries `X-Request-ID`, echoed from the request or generated.
@@ -24,5 +24,4 @@ docker run --rm -v "${PWD}/docs/api:/spec:ro" -w /spec redocly/cli:2.89.0 lint o
 
 ## Known gaps
 
-- Timestamps carry the database session's offset rather than UTC.
 - Error responses have no machine-readable code. Adding a `code` field next to `error` would not break existing clients.
