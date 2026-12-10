@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/askii12/api-observatory/internal/retention"
 	"github.com/askii12/api-observatory/internal/worker"
 )
 
@@ -132,6 +133,7 @@ func TestLoadWorkerDefaults(t *testing.T) {
 		Log:         Log{Level: slog.LevelInfo, Format: LogFormatText},
 		Worker:      worker.DefaultConfig("host-42"),
 		MetricsAddr: ":9102",
+		Retention:   retention.DefaultConfig(),
 	}
 
 	if cfg != want {
@@ -346,6 +348,44 @@ func TestLoadPprofEnabled(t *testing.T) {
 			}
 			if api.PprofEnabled != tt.want || wrk.PprofEnabled != tt.want {
 				t.Errorf("PprofEnabled = %v (API), %v (worker), want %v", api.PprofEnabled, wrk.PprofEnabled, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadWorkerRetention(t *testing.T) {
+	tests := []struct {
+		name          string
+		results, notf string
+		want          retention.Config
+		wantErr       string
+	}{
+		{name: "custom", results: "168h", notf: "48h", want: retention.Config{ProbeResults: 168 * time.Hour, Notifications: 48 * time.Hour}},
+		{name: "keep forever", results: "0", notf: "0", want: retention.Config{}},
+		{name: "shorter than analytics", results: "24h", wantErr: "analytics window"},
+		{name: "negative", notf: "-1h", wantErr: "RETENTION_NOTIFICATIONS"},
+		{name: "not a duration", results: "30d", wantErr: "RETENTION_PROBE_RESULTS"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := LoadWorker(env(map[string]string{
+				"DATABASE_URL":            testDSN,
+				"RETENTION_PROBE_RESULTS": tt.results,
+				"RETENTION_NOTIFICATIONS": tt.notf,
+			}), "host-42")
+
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("LoadWorker() error = %v, want one mentioning %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadWorker() error = %v", err)
+			}
+			if cfg.Retention != tt.want {
+				t.Errorf("Retention = %+v, want %+v", cfg.Retention, tt.want)
 			}
 		})
 	}

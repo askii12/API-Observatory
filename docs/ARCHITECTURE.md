@@ -40,15 +40,16 @@ flowchart LR
 - Runs bounded HTTP probes.
 - Normalizes outcomes.
 - Persists results.
+- Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).
 - Applies results to alert rules and delivers queued notifications (`internal/notify`): a notifier loop claims due outbox rows with leases, sends signed webhooks and schedules retries (ADR-0004).
 - Emits worker metrics and structured logs.
 
 ### PostgreSQL
 - `monitors`: target configuration and schedule metadata.
-- `probe_results`: immutable record of each execution.
+- `probe_results`: immutable record of each execution. Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
 - `incidents`: periods during which a monitor kept failing; at most one open per monitor (ADR-0004).
 - `notification_channels`: webhook targets; every enabled channel receives every incident (ADR-0004). The signing secret is stored but never returned by the API.
-- `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker.
+- `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker. Sent and failed rows are deleted after `RETENTION_NOTIFICATIONS` (30 days); incidents are kept.
 
 ### Redis (deferred)
 Do not add Redis until a concrete need exists, such as distributed scheduling, queue buffering, or shared rate limiting. PostgreSQL-backed scheduling is sufficient for the first single-instance milestone.
@@ -163,6 +164,9 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_notifications_pending` | gauge | Notifications not yet sent or given up, including those waiting for a retry |
 | `observatory_notifications_overdue_seconds` | gauge | How long the most overdue pending notification has been due; grows when delivery stalls |
 | `observatory_alerting_state_errors_total` | counter | Scrapes in which the three gauges above could not be read |
+| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results` or `notifications` |
+| `observatory_retention_runs_total{result}` | counter | Pruning rounds: `completed`, `skipped` (another worker holds the lock) or `error` |
+| `observatory_retention_last_success_timestamp_seconds` | gauge | This worker's last completed round; with several workers only the lock holder advances it, so alert on `max()` |
 
 The last four are read from PostgreSQL at scrape time (2 s timeout). Every worker reports the same global values, so aggregate them with `max()`, not `sum()`. If the query fails the gauges are missing from that scrape, rather than failing the whole scrape; alert on `absent()` or on the error counter.
 

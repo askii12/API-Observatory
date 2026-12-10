@@ -18,6 +18,7 @@ import (
 	"github.com/askii12/api-observatory/internal/metrics"
 	"github.com/askii12/api-observatory/internal/notify"
 	"github.com/askii12/api-observatory/internal/probe"
+	"github.com/askii12/api-observatory/internal/retention"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	"github.com/askii12/api-observatory/internal/tracing"
 	"github.com/askii12/api-observatory/internal/worker"
@@ -94,6 +95,16 @@ func run() error {
 		return fmt.Errorf("create notifier: %w", err)
 	}
 
+	pruner, err := retention.NewPruner(
+		postgres.NewRetentionStore(db),
+		cfg.Retention,
+		logger,
+		retention.NewMetrics(registry),
+	)
+	if err != nil {
+		return fmt.Errorf("create pruner: %w", err)
+	}
+
 	workerMetrics := worker.NewMetrics(registry)
 	registry.MustRegister(notify.NewStateCollector(
 		func(ctx context.Context) (domain.AlertingState, error) { return postgres.AlertingState(ctx, db) },
@@ -152,16 +163,20 @@ func run() error {
 		"metrics_addr", cfg.MetricsAddr,
 		"tracing", cfg.Tracing.Enabled,
 		"pprof", cfg.PprofEnabled,
+		"retention_probe_results", cfg.Retention.ProbeResults,
+		"retention_notifications", cfg.Retention.Notifications,
 		"log_level", cfg.Log.Level.String(),
 	)
 
-	// The notifier stops with the same signal; its in-flight deliveries
-	// finish within notify.DefaultTimeout, inside ShutdownTimeout.
-	var notifierDone sync.WaitGroup
-	notifierDone.Go(func() { notifier.Run(ctx) })
+	// The notifier and the pruner stop with the same signal. In-flight
+	// deliveries finish within notify.DefaultTimeout, inside ShutdownTimeout;
+	// a DELETE in progress is cancelled and rolled back.
+	var background sync.WaitGroup
+	background.Go(func() { notifier.Run(ctx) })
+	background.Go(func() { pruner.Run(ctx) })
 
 	err = monitorWorker.Run(ctx)
-	notifierDone.Wait()
+	background.Wait()
 	if err != nil {
 		return fmt.Errorf("worker stopped with error: %w", err)
 	}

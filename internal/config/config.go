@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/askii12/api-observatory/internal/retention"
 	"github.com/askii12/api-observatory/internal/worker"
 )
 
@@ -79,6 +80,10 @@ type Worker struct {
 	PprofEnabled bool
 
 	Tracing Tracing
+
+	// Retention is how long probe results and settled notifications are
+	// kept (ADR-0005).
+	Retention retention.Config
 }
 
 // LoadAPI reads the API configuration. All invalid variables are reported
@@ -135,11 +140,15 @@ func LoadWorker(
 		MetricsAddr:  l.address("METRICS_ADDR", ":9102"),
 		PprofEnabled: l.bool("PPROF_ENABLED", false),
 		Tracing:      l.tracing(),
+		Retention: retention.Config{
+			ProbeResults:  l.retention("RETENTION_PROBE_RESULTS", retention.DefaultRetention),
+			Notifications: l.retention("RETENTION_NOTIFICATIONS", retention.DefaultRetention),
+		},
 	}
 
 	// Invalid variables fall back to their defaults, so Validate can run in
 	// any case and its findings are reported together with the parse errors.
-	if err := errors.Join(l.err(), cfg.Worker.Validate()); err != nil {
+	if err := errors.Join(l.err(), cfg.Worker.Validate(), cfg.Retention.Validate()); err != nil {
 		return Worker{}, fmt.Errorf("invalid worker configuration: %w", err)
 	}
 
@@ -235,6 +244,22 @@ func (l *loader) duration(key string, fallback time.Duration) time.Duration {
 	parsed, err := time.ParseDuration(value)
 	if err != nil || parsed <= 0 {
 		l.fail(key, "must be a positive duration such as 30s or 1m, got %q", value)
+		return fallback
+	}
+
+	return parsed
+}
+
+// retention reads a duration that may be 0, meaning "keep forever".
+func (l *loader) retention(key string, fallback time.Duration) time.Duration {
+	value := l.getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed < 0 {
+		l.fail(key, "must be 0 (keep forever) or a duration such as 720h, got %q", value)
 		return fallback
 	}
 
