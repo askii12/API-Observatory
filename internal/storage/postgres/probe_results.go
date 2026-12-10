@@ -3,7 +3,10 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -42,6 +45,11 @@ func (r *ProbeResultRepository) Create(
 		result.ErrorMessage,
 		result.CheckedAt,
 	)
+	if isForeignKeyViolation(err) {
+		// monitor_id is the only foreign key: the monitor does not exist,
+		// typically because it was deleted while being probed.
+		return fmt.Errorf("create probe result: monitor %s: %w", result.MonitorID, domain.ErrNotFound)
+	}
 	if err != nil {
 		return fmt.Errorf("create probe result: %w", err)
 	}
@@ -112,3 +120,11 @@ func (r *ProbeResultRepository) ListByMonitorID(
 }
 
 var _ domain.ProbeResultRepository = (*ProbeResultRepository)(nil)
+
+// foreignKeyViolation is the PostgreSQL SQLSTATE for foreign_key_violation.
+const foreignKeyViolation = "23503"
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == foreignKeyViolation
+}

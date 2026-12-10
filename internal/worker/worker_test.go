@@ -1206,3 +1206,43 @@ func withLevel(records []map[string]any, level string) []map[string]any {
 
 	return matched
 }
+
+// A monitor deleted while being probed is a normal event: the result is
+// dropped without an error and without a pointless Release of a gone row.
+func TestProcessMonitorDiscardsResultOfDeletedMonitor(t *testing.T) {
+	var releaseCalls int
+
+	claimer := &fakeClaimer{
+		releaseFn: func(context.Context, string, string, time.Duration) error {
+			releaseCalls++
+			return domain.ErrLeaseLost
+		},
+	}
+
+	handler := &fakeHandler{
+		handleFn: func(context.Context, domain.Monitor) error {
+			return fmt.Errorf("save probe result: %w", domain.ErrNotFound)
+		},
+	}
+
+	logger, records := newTestLogger()
+
+	worker, err := New(testConfig(), claimer, handler, logger)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	err = worker.processMonitor(context.Background(), domain.Monitor{ID: "monitor-1"})
+	if err != nil {
+		t.Fatalf("processMonitor() error = %v, want nil", err)
+	}
+
+	if releaseCalls != 0 {
+		t.Errorf("Release called %d times, want 0", releaseCalls)
+	}
+
+	info := withLevel(records(), "INFO")
+	if len(info) != 1 || info[0]["monitor_id"] != "monitor-1" {
+		t.Errorf("INFO records = %v, want one for monitor-1", info)
+	}
+}

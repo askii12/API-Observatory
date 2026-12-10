@@ -231,7 +231,8 @@ func TestWorkerProbesDueMonitorEndToEnd(t *testing.T) {
 
 // Regression test for the worker crash found in review: deleting a monitor
 // while it is being probed made the result insert fail (foreign key) and the
-// lease release find no row, and the worker process exited.
+// lease release find no row, and the worker process exited. Now the result is
+// discarded and logged at info level: deleting a monitor is a normal event.
 func TestWorkerSurvivesMonitorDeletedDuringProbe(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
 	results := NewProbeResultRepository(db)
@@ -273,9 +274,19 @@ func TestWorkerSurvivesMonitorDeletedDuringProbe(t *testing.T) {
 
 	records := logs.records(t)
 
-	warnings := withLevel(records, "WARN")
-	if len(warnings) != 1 || warnings[0]["monitor_id"] != deleted.ID {
-		t.Fatalf("want one WARN record for the deleted monitor, got %v", warnings)
+	info := withLevel(records, "INFO")
+	var discarded int
+	for _, record := range info {
+		if record["msg"] == "monitor deleted during probe, result discarded" && record["monitor_id"] == deleted.ID {
+			discarded++
+		}
+	}
+	if discarded != 1 {
+		t.Errorf("want one \"result discarded\" INFO record for the deleted monitor, got %v", info)
+	}
+
+	if warnings := withLevel(records, "WARN"); len(warnings) != 0 {
+		t.Errorf("unexpected WARN records: %v", warnings)
 	}
 
 	if errorRecords := withLevel(records, "ERROR"); len(errorRecords) != 0 {

@@ -216,6 +216,17 @@ func (w *Worker) processMonitor(
 		return nil
 	}
 
+	// The monitor was deleted while being probed: its result has nowhere to
+	// go, and there is no lease left to release. Expected, not a failure.
+	if errors.Is(handleErr, domain.ErrNotFound) {
+		w.logger.InfoContext(
+			ctx,
+			"monitor deleted during probe, result discarded",
+			"monitor_id", monitor.ID,
+		)
+		return nil
+	}
+
 	// A handler interrupted by worker shutdown is expected, not a failure.
 	stoppedByShutdown := ctx.Err() != nil && errors.Is(handleErr, ctx.Err())
 

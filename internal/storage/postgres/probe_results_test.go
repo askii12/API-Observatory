@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -252,10 +253,11 @@ func TestProbeResultRepositoryCreateMonitorNotFound(t *testing.T) {
 	}
 
 	err := repo.Create(context.Background(), result)
-	if err == nil {
-		t.Fatal("expected foreign key violation for nonexistent monitor")
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("Create() error = %v, want domain.ErrNotFound", err)
 	}
 }
+
 func TestProbeResultRepositoryOffset(t *testing.T) {
 	db, monitorRepo := setupIntegrationDB(t)
 	repo := NewProbeResultRepository(db)
