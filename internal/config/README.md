@@ -37,7 +37,7 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | `WORKER_POLL_INTERVAL` | `5s` | Delay between polls; also the retry delay after a failed probe |
 | `WORKER_BATCH_SIZE` | `20` | Maximum monitors claimed per poll (capped by concurrency) |
 | `WORKER_CONCURRENCY` | `5` | Maximum probes running at once |
-| `WORKER_LEASE_DURATION` | `60s` | Lease length; must exceed the longest probe (monitor timeout up to 30s) plus result persistence |
+| `WORKER_LEASE_DURATION` | `60s` | Lease length; at least `40s`: the longest probe (monitor timeout up to 30s) plus 10s to save the result. A shorter lease could expire mid-probe and let another worker probe the monitor again |
 | `WORKER_SHUTDOWN_TIMEOUT` | `30s` | Time in-flight probes may run after SIGINT/SIGTERM |
 
 `WORKER_CONCURRENCY` should stay below the database pool size (currently 10 connections), since each probe writes its result.

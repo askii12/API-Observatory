@@ -3,7 +3,22 @@ package worker
 import (
 	"fmt"
 	"time"
+
+	"github.com/askii12/api-observatory/internal/domain"
 )
+
+// leaseSafetyMargin is the time a lease must outlast the longest probe, for
+// saving the result and completing the lease after the probe returns.
+const leaseSafetyMargin = 10 * time.Second
+
+// MinLeaseDuration is the shortest valid LeaseDuration.
+//
+// A worker claims at most Concurrency monitors per poll and starts them all at
+// once, so a lease covers one probe, bounded by the monitor timeout, plus
+// persistence. A shorter lease could expire while the probe is still running:
+// another worker would then claim the monitor and probe it a second time, and
+// the first worker would fail to complete it (domain.ErrLeaseLost).
+const MinLeaseDuration = time.Duration(domain.MaxMonitorTimeoutMs)*time.Millisecond + leaseSafetyMargin
 
 type Config struct {
 	WorkerID      string
@@ -45,8 +60,12 @@ func (c Config) Validate() error {
 		return fmt.Errorf("concurrency must be positive")
 	}
 
-	if c.LeaseDuration < time.Microsecond {
-		return fmt.Errorf("lease duration must be at least one microsecond")
+	if c.LeaseDuration < MinLeaseDuration {
+		return fmt.Errorf(
+			"lease duration must be at least %s (longest probe timeout plus %s to save the result)",
+			MinLeaseDuration,
+			leaseSafetyMargin,
+		)
 	}
 
 	if c.ShutdownTimeout <= 0 {

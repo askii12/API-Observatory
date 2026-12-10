@@ -3,6 +3,8 @@ package worker
 import (
 	"testing"
 	"time"
+
+	"github.com/askii12/api-observatory/internal/domain"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -78,9 +80,30 @@ func TestConfigValidateRejectsInvalidValues(t *testing.T) {
 
 func TestConfigAcceptsMinimumLeaseDuration(t *testing.T) {
 	config := DefaultConfig("worker-1")
-	config.LeaseDuration = time.Microsecond
+	config.LeaseDuration = MinLeaseDuration
 
 	if err := config.Validate(); err != nil {
 		t.Fatalf("expected valid config, got error: %v", err)
+	}
+}
+
+// A lease shorter than the longest probe could expire mid-probe and let a
+// second worker probe the same monitor.
+func TestConfigRejectsLeaseShorterThanLongestProbe(t *testing.T) {
+	if want := 40 * time.Second; MinLeaseDuration != want {
+		t.Fatalf("MinLeaseDuration = %s, want %s (30s probe timeout + 10s margin)", MinLeaseDuration, want)
+	}
+
+	for _, lease := range []time.Duration{
+		time.Microsecond,
+		time.Duration(domain.MaxMonitorTimeoutMs) * time.Millisecond,
+		MinLeaseDuration - time.Millisecond,
+	} {
+		config := DefaultConfig("worker-1")
+		config.LeaseDuration = lease
+
+		if err := config.Validate(); err == nil {
+			t.Errorf("Validate() accepted lease duration %s, want error", lease)
+		}
 	}
 }

@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// Limits for Monitor.TimeoutMs, enforced by the API and by a database CHECK
+// constraint. The worker relies on the maximum to size its leases.
+const (
+	MinMonitorTimeoutMs = 500
+	MaxMonitorTimeoutMs = 30000
+)
+
 type Monitor struct {
 	ID              string    `json:"id"`
 	Name            string    `json:"name"`

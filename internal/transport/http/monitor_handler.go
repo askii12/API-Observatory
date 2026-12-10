@@ -99,7 +99,7 @@ func validMonitorInput(name, targetURL string, interval, timeout int) bool {
 		len(name) <= 120 &&
 		validURL(targetURL) &&
 		interval >= 30 && interval <= 86400 &&
-		timeout >= 500 && timeout <= 30000
+		timeout >= domain.MinMonitorTimeoutMs && timeout <= domain.MaxMonitorTimeoutMs
 }
 
 var uuidPattern = regexp.MustCompile(
