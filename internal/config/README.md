@@ -28,6 +28,7 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | `HTTP_WRITE_TIMEOUT` | `30s` | Time for the handler to write the response; must cover the slowest analytics query |
 | `HTTP_IDLE_TIMEOUT` | `60s` | Keep-alive idle connection lifetime |
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | Time in-flight requests may run after SIGINT/SIGTERM |
+| `METRICS_ADDR` | `:9101` | Listen address of the metrics server (`/metrics`, `/healthz`), separate from the public API |
 
 ## Worker (`cmd/worker`)
 

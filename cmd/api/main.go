@@ -14,6 +14,7 @@ import (
 
 	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/logging"
+	"github.com/askii12/api-observatory/internal/metrics"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	httptransport "github.com/askii12/api-observatory/internal/transport/http"
 	"github.com/askii12/api-observatory/migrations"
@@ -93,12 +94,36 @@ func run() error {
 		return fmt.Errorf("listen on %s: %w", cfg.HTTP.Addr, err)
 	}
 
-	handler := httptransport.RequestLogger(logger, newRouter(db))
+	registry := metrics.NewRegistry()
+	httpMetrics := httptransport.NewMetrics(registry)
+
+	// Instrument wraps the router directly: it reads the route pattern the
+	// ServeMux sets on the request.
+	handler := httptransport.RequestLogger(
+		logger,
+		httptransport.Instrument(httpMetrics, newRouter(db)),
+	)
+
+	// Deferred after db.Close, so it runs before it: metrics stay available
+	// until the API has drained.
+	stopMetrics, err := metrics.Start(
+		cfg.MetricsAddr,
+		registry,
+		http.HandlerFunc(httptransport.NewHealthHandler(db).Live),
+		logger,
+	)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("start metrics server: %w", err)
+	}
+	defer stopMetrics()
+
 	server := newHTTPServer(handler, cfg.HTTP, logger)
 
 	logger.Info(
 		"API listening",
 		"addr", listener.Addr().String(),
+		"metrics_addr", cfg.MetricsAddr,
 		"log_level", cfg.Log.Level.String(),
 	)
 

@@ -35,6 +35,10 @@ type API struct {
 	DatabaseURL string
 	Log         Log
 	HTTP        HTTPServer
+
+	// MetricsAddr is the listen address of the metrics server (/metrics,
+	// /healthz), kept off the public API port.
+	MetricsAddr string
 }
 
 // HTTPServer holds the HTTP listener address and server timeouts.
@@ -78,6 +82,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 			IdleTimeout:       l.duration("HTTP_IDLE_TIMEOUT", 60*time.Second),
 			ShutdownTimeout:   l.duration("HTTP_SHUTDOWN_TIMEOUT", 15*time.Second),
 		},
+		MetricsAddr: l.address("METRICS_ADDR", ":9101"),
 	}
 
 	if err := l.err(); err != nil {

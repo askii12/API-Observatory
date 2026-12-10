@@ -106,6 +106,16 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 
 Prometheus metrics (ADR-0003) are served on a separate port, `METRICS_ADDR`, not next to the public API: they expose internals. Each process uses its own registry (`internal/metrics`); labels never identify a monitor.
 
+API (`:9101`): `/metrics` and `/healthz` (liveness, same as the public `/healthz`).
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `observatory_http_requests_total{method,route,code}` | counter | Requests by method, matched route and status code |
+| `observatory_http_request_duration_seconds{method,route}` | histogram | Request duration |
+| `observatory_http_requests_in_flight` | gauge | Requests being served |
+
+`route` is the ServeMux pattern (`GET /api/v1/monitors/{id}`), never the raw path. Paths that match no route are labelled `unmatched` and unknown methods `other`, so clients cannot create new time series.
+
 Worker (`:9102`): `/metrics` and `/healthz`.
 
 | Metric | Type | Meaning |

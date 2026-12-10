@@ -36,6 +36,7 @@ func TestLoadAPIDefaults(t *testing.T) {
 			IdleTimeout:       60 * time.Second,
 			ShutdownTimeout:   15 * time.Second,
 		},
+		MetricsAddr: ":9101",
 	}
 
 	if cfg != want {
@@ -52,6 +53,7 @@ func TestLoadAPIOverrides(t *testing.T) {
 		"HTTP_WRITE_TIMEOUT":       "1m",
 		"HTTP_IDLE_TIMEOUT":        "2m",
 		"HTTP_SHUTDOWN_TIMEOUT":    "500ms",
+		"METRICS_ADDR":             "127.0.0.1:9201",
 	}))
 	if err != nil {
 		t.Fatalf("LoadAPI() error = %v", err)
@@ -68,6 +70,10 @@ func TestLoadAPIOverrides(t *testing.T) {
 
 	if cfg.HTTP != want {
 		t.Fatalf("LoadAPI().HTTP = %+v, want %+v", cfg.HTTP, want)
+	}
+
+	if cfg.MetricsAddr != "127.0.0.1:9201" {
+		t.Errorf("MetricsAddr = %q, want 127.0.0.1:9201", cfg.MetricsAddr)
 	}
 }
 

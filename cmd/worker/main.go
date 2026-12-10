@@ -88,7 +88,7 @@ func run() error {
 		return fmt.Errorf("create worker: %w", err)
 	}
 
-	stopMetrics, err := startMetricsServer(cfg.MetricsAddr, registry, monitorWorker, logger)
+	stopMetrics, err := metrics.Start(cfg.MetricsAddr, registry, healthHandler(monitorWorker), logger)
 	if err != nil {
 		return fmt.Errorf("start metrics server: %w", err)
 	}

@@ -30,6 +30,8 @@ FROM gcr.io/distroless/static-debian12:nonroot AS api
 COPY --from=build /out/api /app/api
 
 EXPOSE 8080
+# Metrics server: /metrics and /healthz (METRICS_ADDR).
+EXPOSE 9101
 USER nonroot:nonroot
 
 # The image has no curl, so the binary checks itself (GET /healthz).

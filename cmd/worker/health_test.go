@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -47,15 +46,3 @@ func TestHealthHandler(t *testing.T) {
 		})
 	}
 }
-
-func TestStartMetricsServerFailsOnBusyPort(t *testing.T) {
-	busy := httptest.NewServer(http.NotFoundHandler())
-	defer busy.Close()
-
-	addr := busy.Listener.Addr().String()
-	if _, err := startMetricsServer(addr, nil, fakeHealth{}, testLogger()); err == nil {
-		t.Fatalf("startMetricsServer(%s) error = nil, want address in use", addr)
-	}
-}
-
-func testLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }

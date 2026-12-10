@@ -10,6 +10,10 @@ The HTTP transport layer contains routing, handlers, request validation, and res
 - One `http request` record is logged per request with `request_id`, `method`, `path`, `route`, `status`, `duration_ms` and `bytes`. Query strings and headers are not logged. `/healthz` and `/readyz` are logged at debug level.
 - Handlers get the request-scoped logger with `LoggerFromContext`. A `500` response logs the underlying error with the same `request_id`; the client only receives a generic message.
 
+## Metrics
+
+`Instrument` wraps the ServeMux and records `observatory_http_requests_total`, `observatory_http_request_duration_seconds` and `observatory_http_requests_in_flight`, labelled by method, route pattern and status code (see `docs/ARCHITECTURE.md`, "Metrics"). It must wrap the mux directly, because the route label is the pattern the mux sets on the request. Metrics are served on the separate `METRICS_ADDR` port, not by this router.
+
 ## Errors from repositories
 
 Handlers depend on domain errors only, never on storage errors. A repository returns `domain.ErrNotFound` (possibly wrapped) for a missing monitor, and handlers map it to `404 Not Found` with `errors.Is`. Any other error becomes a logged `500`.
