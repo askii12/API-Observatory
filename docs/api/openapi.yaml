@@ -438,6 +438,35 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/notification-channels/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/ChannelID"
+    post:
+      tags: [Notifications]
+      summary: Send a test event
+      description: |
+        Sends a `test` event to the channel now, even if it is disabled, and
+        reports what the receiver did. A failed delivery is still `200`: the
+        result says why. Test events are not stored or retried. The request
+        waits for the receiver, up to 10 seconds.
+      operationId: testNotificationChannel
+      responses:
+        "200":
+          description: The delivery outcome.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelTestResult"
+        "400":
+          $ref: "#/components/responses/InvalidChannelID"
+        "404":
+          $ref: "#/components/responses/ChannelNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/monitors/{id}/analytics:
     parameters:
       - $ref: "#/components/parameters/MonitorID"
@@ -503,6 +532,60 @@ paths:
           $ref: "#/components/responses/MonitorNotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+
+webhooks:
+  incidentNotification:
+    post:
+      tags: [Notifications]
+      summary: Incident notification
+      description: |
+        Sent to every enabled channel when an incident opens or resolves, and
+        to one channel by the test endpoint.
+
+        **Verifying the sender:** `X-Observatory-Signature` is `sha256=`
+        followed by the hex HMAC-SHA256 of the raw request body, keyed with
+        the channel secret. Recompute it and compare in constant time; use
+        `sent_at` to reject old replays.
+
+        **Delivery is at least once:** the same notification can arrive more
+        than once (for example if the worker stops after the request but
+        before recording it). Deduplicate on `X-Observatory-Delivery`.
+
+        **Acknowledging:** any `2xx` response. A `4xx` other than `408` and
+        `429` is permanent: the notification is not retried. Anything else,
+        no response within 10 seconds included, is retried after 30 s, 1 min,
+        5 min, 15 min and then hourly, 10 attempts in all (about 5 h 20 min).
+        Redirects are not followed, and only public addresses are contacted.
+      operationId: incidentNotification
+      parameters:
+        - name: X-Observatory-Event
+          in: header
+          required: true
+          schema:
+            $ref: "#/components/schemas/NotificationEvent"
+        - name: X-Observatory-Delivery
+          in: header
+          required: true
+          description: The notification ID, stable across retries.
+          schema:
+            type: string
+        - name: X-Observatory-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^sha256=[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookPayload"
+      responses:
+        "200":
+          description: Any 2xx status acknowledges the notification.
+        "400":
+          description: A 4xx other than 408 and 429 stops the retries.
 
 components:
   headers:
@@ -944,6 +1027,55 @@ components:
       description: |
         Key for the HMAC-SHA256 signature of webhook requests. Write-only:
         never returned.
+
+    ChannelTestResult:
+      type: object
+      required: [delivered]
+      properties:
+        delivered:
+          type: boolean
+          description: Whether the receiver answered with a 2xx status.
+        status_code:
+          type: integer
+          description: The receiver's status when it answered with a non-2xx one.
+        error:
+          type: string
+          description: Why the delivery failed. Never contains the channel URL.
+
+    NotificationEvent:
+      type: string
+      enum: [opened, resolved, test]
+
+    WebhookPayload:
+      type: object
+      required: [delivery_id, event, sent_at, monitor, incident]
+      properties:
+        delivery_id:
+          type: string
+          description: Same as the X-Observatory-Delivery header.
+        event:
+          $ref: "#/components/schemas/NotificationEvent"
+        sent_at:
+          type: string
+          format: date-time
+          description: When this attempt was sent.
+        monitor:
+          description: The monitor's ID and name, never its URL; null for test events.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, name]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+        incident:
+          description: The incident as of the change; null for test events.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/Incident"
 
     ProbeResultPage:
       type: object

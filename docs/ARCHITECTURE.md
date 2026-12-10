@@ -30,6 +30,7 @@ flowchart LR
 ### API process
 - HTTP routing, middleware, validation, and response mapping.
 - Monitor CRUD use cases.
+- Incident queries and notification channel CRUD; sends test events to channels on request.
 - Query monitor and result data.
 - Health/readiness endpoints.
 - Prometheus metrics endpoint.
@@ -39,6 +40,7 @@ flowchart LR
 - Runs bounded HTTP probes.
 - Normalizes outcomes.
 - Persists results.
+- Applies results to alert rules and delivers queued notifications (`internal/notify`): a notifier loop claims due outbox rows with leases, sends signed webhooks and schedules retries (ADR-0004).
 - Emits worker metrics and structured logs.
 
 ### PostgreSQL
@@ -182,6 +184,8 @@ Worker (`cmd/worker`):
 - A monitor deleted while being probed has nowhere to store its result: the repository reports `domain.ErrNotFound` (from the foreign key), and the worker discards the result and logs it at info level.
 - SIGINT/SIGTERM starts a graceful shutdown: no new monitors are claimed, and in-flight probes get up to `ShutdownTimeout` (30 s) to finish and save their results. Probes still running after that are cancelled and their leases released, so the monitors are retried after one poll interval. Lease cleanup has its own 5 s deadline.
 - A second signal terminates the process immediately; leases of interrupted probes then expire after `LeaseDuration` (60 s).
+- The notifier runs next to the monitor loop and stops on the same signal. Deliveries in flight finish (at most 10 s, inside `ShutdownTimeout`) and record their outcome; nothing is lost if the process dies instead: unsettled notifications are reclaimed when their 1-minute lease expires, so a receiver may get one twice (at-least-once delivery, deduplicated by `X-Observatory-Delivery`).
+- A notification is retried after 30 s, 1 min, 5 min, 15 min, then hourly, 10 attempts in all (about 5 h 20 min); a 4xx other than 408 and 429 fails it at once. Notifications to a disabled channel wait and are delivered if it is enabled again.
 - The container stop grace period must exceed `ShutdownTimeout` plus the cleanup deadline, otherwise the process is killed mid-drain. Compose sets 40 s (see `deploy/docker/README.md`).
 
 ## 7. Security boundaries
@@ -194,6 +198,7 @@ Worker (`cmd/worker`):
 - Set response body size limits.
 - Do not forward ambient credentials, cookies, or internal headers.
 - Sanitize error messages and never log authorization headers or secrets.
+- Webhook delivery uses the same protections as probes (`probe.SafeHTTP`: public addresses only, the validated IP is dialed, no redirects, no proxy) and a 10 s timeout. Requests carry the monitor's ID and name, never its URL. The channel secret is write-only in the API and only signs requests (HMAC-SHA256); delivery errors are stored and logged without the channel URL.
 - Apply rate limits and authentication before public deployment.
 
 ## 8. Deployment topology

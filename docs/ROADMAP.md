@@ -37,8 +37,8 @@ Status as of 2026-12-10: M0–M3 are done. Notes in italics record where the imp
 ## M4 — Alerts
 - [x] Alert rules — *consecutive failures/recoveries per monitor (ADR-0004)*
 - [x] Incident lifecycle — *opened and resolved in the probe result transaction; `/api/v1/incidents`*
-- [ ] Notification abstraction
-- [ ] Webhook delivery and retry policy
+- [x] Notification abstraction — *channels and a transactional outbox*
+- [x] Webhook delivery and retry policy — *signed (HMAC-SHA256), SSRF-protected, at-least-once with backoff*
 
 ## M5 — User experience
 - [ ] React + TypeScript dashboard

@@ -5,11 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/askii12/api-observatory/internal/domain"
@@ -22,27 +19,11 @@ type Engine interface {
 }
 
 type HTTPProbe struct {
-	resolver    IPResolver
-	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	SafeHTTP
 }
 
 func NewHTTPProbe(resolver IPResolver) *HTTPProbe {
-	if resolver == nil {
-		resolver = defaultResolver{}
-	}
-
-	dialer := &net.Dialer{}
-
-	return &HTTPProbe{
-		resolver: resolver,
-		dialContext: func(
-			ctx context.Context,
-			network string,
-			address string,
-		) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, address)
-		},
-	}
+	return &HTTPProbe{SafeHTTP: *NewSafeHTTP(resolver)}
 }
 
 func (p *HTTPProbe) Check(
@@ -66,49 +47,16 @@ func (p *HTTPProbe) Check(
 		time.Duration(monitor.TimeoutMs)*time.Millisecond,
 	)
 	defer cancel()
-	parsedURL, addresses, err := validateTarget(
+	parsedURL, client, err := p.Client(
 		checkCtx,
 		monitor.URL,
-		p.resolver,
+		time.Duration(monitor.TimeoutMs)*time.Millisecond,
 	)
 	if err != nil {
 		result.LatencyMs = time.Since(startedAt).Milliseconds()
 		result.CheckedAt = time.Now().UTC()
 		return failedResult(result, err.Error())
 	}
-
-	transport := &http.Transport{
-		Proxy:                 nil,
-		DisableKeepAlives:     true,
-		DisableCompression:    true,
-		TLSHandshakeTimeout:   time.Duration(monitor.TimeoutMs) * time.Millisecond,
-		ResponseHeaderTimeout: time.Duration(monitor.TimeoutMs) * time.Millisecond,
-		DialContext: func(
-			ctx context.Context,
-			network string,
-			address string,
-		) (net.Conn, error) {
-			return p.dialValidatedIP(
-				ctx,
-				network,
-				address,
-				parsedURL,
-				addresses,
-			)
-		},
-	}
-
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(
-			req *http.Request,
-			via []*http.Request,
-		) error {
-			return http.ErrUseLastResponse
-		},
-	}
-
-	defer transport.CloseIdleConnections()
 
 	request, err := http.NewRequestWithContext(
 		checkCtx,
@@ -164,71 +112,6 @@ func (p *HTTPProbe) Check(
 		result,
 		fmt.Sprintf("unexpected HTTP status code: %d", statusCode),
 	)
-}
-
-func (p *HTTPProbe) dialValidatedIP(
-	ctx context.Context,
-	network string,
-	address string,
-	targetURL *url.URL,
-	addresses []netip.Addr,
-) (net.Conn, error) {
-	requestedHost, requestedPort, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, fmt.Errorf("invalid dial address: %w", err)
-	}
-
-	targetHost := strings.TrimSuffix(
-		strings.ToLower(targetURL.Hostname()),
-		".",
-	)
-
-	if !strings.EqualFold(
-		strings.TrimSuffix(strings.ToLower(requestedHost), "."),
-		targetHost,
-	) {
-		return nil, fmt.Errorf("unexpected dial hostname")
-	}
-
-	expectedPort := targetURL.Port()
-	if expectedPort == "" {
-		if targetURL.Scheme == "https" {
-			expectedPort = "443"
-		} else {
-			expectedPort = "80"
-		}
-	}
-
-	if requestedPort != expectedPort {
-		return nil, fmt.Errorf("unexpected dial port")
-	}
-
-	var lastErr error
-
-	for _, ip := range addresses {
-		if !isPublicAddress(ip) {
-			return nil, fmt.Errorf("refusing to dial a non-public IP address")
-		}
-
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-
-		dialAddress := net.JoinHostPort(ip.String(), requestedPort)
-
-		conn, err := p.dialContext(ctx, network, dialAddress)
-		if err == nil {
-			return conn, nil
-		}
-
-		lastErr = err
-	}
-
-	if lastErr == nil {
-		return nil, fmt.Errorf("no validated IP addresses available")
-	}
-
-	return nil, fmt.Errorf("could not connect to validated IP addresses: %w", lastErr)
 }
 
 func failedResult(

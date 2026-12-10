@@ -1,0 +1,144 @@
+// Package notify delivers incident notifications to channels (ADR-0004).
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/askii12/api-observatory/internal/domain"
+)
+
+// Webhook request headers.
+const (
+	HeaderEvent     = "X-Observatory-Event"
+	HeaderDelivery  = "X-Observatory-Delivery"
+	HeaderSignature = "X-Observatory-Signature"
+)
+
+// DefaultTimeout bounds one webhook request.
+const DefaultTimeout = 10 * time.Second
+
+const maxResponseBodyBytes = 64 * 1024
+
+// ClientFunc returns a client for rawURL. In production it is
+// (*probe.SafeHTTP).Client, which only connects to public addresses.
+type ClientFunc func(ctx context.Context, rawURL string, timeout time.Duration) (*url.URL, *http.Client, error)
+
+// Payload is the JSON body of a webhook request. It carries the monitor's ID
+// and name but never its URL, which may hold credentials.
+type Payload struct {
+	DeliveryID string           `json:"delivery_id"`
+	Event      string           `json:"event"`
+	SentAt     time.Time        `json:"sent_at"`
+	Monitor    *PayloadMonitor  `json:"monitor"`
+	Incident   *domain.Incident `json:"incident"`
+}
+
+type PayloadMonitor struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Error is a failed delivery. StatusCode is 0 when no response arrived.
+type Error struct {
+	StatusCode int
+	msg        string
+}
+
+func (e *Error) Error() string { return e.msg }
+
+// Permanent reports whether retrying cannot help (ADR-0004).
+func (e *Error) Permanent() bool { return domain.PermanentDeliveryFailure(e.StatusCode) }
+
+type WebhookSender struct {
+	client  ClientFunc
+	timeout time.Duration
+	now     func() time.Time
+}
+
+func NewWebhookSender(client ClientFunc, timeout time.Duration) *WebhookSender {
+	return &WebhookSender{client: client, timeout: timeout, now: time.Now}
+}
+
+// Send delivers a notification. It returns nil on a 2xx response and an
+// *Error otherwise; error messages never contain the channel URL.
+func (s *WebhookSender) Send(ctx context.Context, d domain.NotificationDelivery) error {
+	payload := Payload{
+		DeliveryID: d.ID,
+		Event:      d.Event,
+		SentAt:     s.now().UTC(),
+	}
+	if d.Event != domain.NotificationEventTest {
+		incident := d.Incident
+		payload.Incident = &incident
+		payload.Monitor = &PayloadMonitor{ID: d.Incident.MonitorID, Name: d.MonitorName}
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return &Error{msg: fmt.Sprintf("encode payload: %v", err)}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+
+	target, client, err := s.client(ctx, d.ChannelURL, s.timeout)
+	if err != nil {
+		return &Error{msg: err.Error()}
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	if err != nil {
+		return &Error{msg: fmt.Sprintf("create request: %v", withoutURL(err))}
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "API-Observatory/1.0")
+	request.Header.Set(HeaderEvent, d.Event)
+	request.Header.Set(HeaderDelivery, d.ID)
+	request.Header.Set(HeaderSignature, Sign(d.ChannelSecret, body))
+
+	response, err := client.Do(request)
+	if err != nil {
+		return &Error{msg: fmt.Sprintf("request failed: %v", withoutURL(err))}
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBodyBytes))
+
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return &Error{
+			StatusCode: response.StatusCode,
+			msg:        fmt.Sprintf("unexpected HTTP status code: %d", response.StatusCode),
+		}
+	}
+	return nil
+}
+
+// Sign returns the X-Observatory-Signature value for body: "sha256=" and the
+// hex HMAC-SHA256 of the body keyed with the channel secret. Receivers
+// recompute it over the raw body and compare in constant time; the body's
+// sent_at lets them reject replays.
+func Sign(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// withoutURL drops the URL that net/http quotes in its errors: a webhook URL
+// often embeds a token, and errors are stored and logged.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}

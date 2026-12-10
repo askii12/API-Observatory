@@ -17,6 +17,8 @@ import (
 	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/metrics"
+	"github.com/askii12/api-observatory/internal/notify"
+	"github.com/askii12/api-observatory/internal/probe"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	"github.com/askii12/api-observatory/internal/tracing"
 	httptransport "github.com/askii12/api-observatory/internal/transport/http"
@@ -171,7 +173,14 @@ func newRouter(db *sql.DB) http.Handler {
 		analyticsRepo,
 	)
 	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo)
-	channelHandler := httptransport.NewNotificationChannelHandler(channelRepo)
+	channelHandler := httptransport.NewNotificationChannelHandler(
+		channelRepo,
+		notify.NewChannelTester(
+			channelRepo,
+			// The same SSRF protection as probes and the notifier.
+			notify.NewWebhookSender(probe.NewSafeHTTP(nil).Client, notify.DefaultTimeout),
+		),
+	)
 	healthHandler := httptransport.NewHealthHandler(db)
 
 	mux := http.NewServeMux()
@@ -205,6 +214,7 @@ func newRouter(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /api/v1/notification-channels/{id}", channelHandler.Get)
 	mux.HandleFunc("PUT /api/v1/notification-channels/{id}", channelHandler.Update)
 	mux.HandleFunc("DELETE /api/v1/notification-channels/{id}", channelHandler.Delete)
+	mux.HandleFunc("POST /api/v1/notification-channels/{id}/test", channelHandler.Test)
 
 	return mux
 }

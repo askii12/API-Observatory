@@ -145,3 +145,28 @@ func (r *NotificationChannelRepository) Delete(ctx context.Context, id string) e
 	}
 	return nil
 }
+
+// GetForDelivery returns the channel with its secret, for sending a test
+// event. Only delivery code calls it; the API never returns the secret.
+func (r *NotificationChannelRepository) GetForDelivery(
+	ctx context.Context,
+	id string,
+) (*domain.NotificationChannel, error) {
+	const query = `SELECT ` + channelColumns + `, secret
+		FROM notification_channels
+		WHERE id = $1`
+
+	var channel domain.NotificationChannel
+	err := r.db.QueryRowContext(ctx, query, id).Scan(
+		&channel.ID, &channel.Name, &channel.Type, &channel.URL,
+		&channel.Enabled, &channel.CreatedAt, &channel.UpdatedAt,
+		&channel.Secret,
+	)
+	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
+		return nil, fmt.Errorf("notification channel %s: %w", id, domain.ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get notification channel for delivery: %w", err)
+	}
+	return &channel, nil
+}

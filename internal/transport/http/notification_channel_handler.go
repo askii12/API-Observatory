@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -9,11 +10,20 @@ import (
 )
 
 type NotificationChannelHandler struct {
-	repo domain.NotificationChannelRepository
+	repo   domain.NotificationChannelRepository
+	tester ChannelTester
 }
 
-func NewNotificationChannelHandler(repo domain.NotificationChannelRepository) *NotificationChannelHandler {
-	return &NotificationChannelHandler{repo: repo}
+// ChannelTester sends a test event to a channel (notify.ChannelTester).
+type ChannelTester interface {
+	SendTest(ctx context.Context, channelID string) (domain.ChannelTestResult, error)
+}
+
+func NewNotificationChannelHandler(
+	repo domain.NotificationChannelRepository,
+	tester ChannelTester,
+) *NotificationChannelHandler {
+	return &NotificationChannelHandler{repo: repo, tester: tester}
 }
 
 // channelRequest is the body of both POST and PUT. type defaults to webhook,
@@ -175,4 +185,21 @@ func (h *NotificationChannelHandler) writeRepoError(w http.ResponseWriter, r *ht
 		return true
 	}
 	return false
+}
+
+// Test serves POST /api/v1/notification-channels/{id}/test: it sends a test
+// event now and reports the outcome. A failed delivery is still 200: the
+// request worked, and the result says what the receiver did.
+func (h *NotificationChannelHandler) Test(w http.ResponseWriter, r *http.Request) {
+	id, ok := channelID(w, r)
+	if !ok {
+		return
+	}
+
+	result, err := h.tester.SendTest(r.Context(), id)
+	if h.writeRepoError(w, r, err, "failed to test notification channel") {
+		return
+	}
+
+	writeJSON(w, http.StatusOK, result)
 }

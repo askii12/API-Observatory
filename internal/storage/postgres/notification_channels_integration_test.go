@@ -247,3 +247,25 @@ func TestNotificationsCascade(t *testing.T) {
 		t.Errorf("after monitor delete: notifications = %d, want 0", left)
 	}
 }
+
+func TestNotificationChannelGetForDelivery(t *testing.T) {
+	db, _ := setupIntegrationDB(t)
+	repo := NewNotificationChannelRepository(db)
+	ctx := context.Background()
+
+	channel := createTestChannel(t, repo, "ops", false)
+
+	got, err := repo.GetForDelivery(ctx, channel.ID)
+	if err != nil {
+		t.Fatalf("GetForDelivery() error = %v", err)
+	}
+	if got.Secret != testChannelSecret || got.URL != channel.URL || got.Enabled {
+		t.Errorf("GetForDelivery() = %+v", got)
+	}
+
+	for _, id := range []string{"00000000-0000-0000-0000-000000000000", "nope"} {
+		if _, err := repo.GetForDelivery(ctx, id); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("GetForDelivery(%q) error = %v, want ErrNotFound", id, err)
+		}
+	}
+}

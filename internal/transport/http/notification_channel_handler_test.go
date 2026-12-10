@@ -71,13 +71,18 @@ func (m *mockChannelRepository) Delete(_ context.Context, id string) error {
 }
 
 func newChannelServer(repo *mockChannelRepository) http.Handler {
-	handler := NewNotificationChannelHandler(repo)
+	return newChannelServerWithTester(repo, nil)
+}
+
+func newChannelServerWithTester(repo *mockChannelRepository, tester ChannelTester) http.Handler {
+	handler := NewNotificationChannelHandler(repo, tester)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/notification-channels", handler.List)
 	mux.HandleFunc("POST /api/v1/notification-channels", handler.Create)
 	mux.HandleFunc("GET /api/v1/notification-channels/{id}", handler.Get)
 	mux.HandleFunc("PUT /api/v1/notification-channels/{id}", handler.Update)
 	mux.HandleFunc("DELETE /api/v1/notification-channels/{id}", handler.Delete)
+	mux.HandleFunc("POST /api/v1/notification-channels/{id}/test", handler.Test)
 	return mux
 }
 
@@ -232,5 +237,54 @@ func TestUpdateChannelRequiresEnabled(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}
+
+type fakeTester struct {
+	gotID  string
+	result domain.ChannelTestResult
+	err    error
+}
+
+func (f *fakeTester) SendTest(_ context.Context, id string) (domain.ChannelTestResult, error) {
+	f.gotID = id
+	return f.result, f.err
+}
+
+func TestChannelTestEndpoint(t *testing.T) {
+	path := "/api/v1/notification-channels/" + testChannelID + "/test"
+
+	tests := []struct {
+		name     string
+		path     string
+		tester   *fakeTester
+		want     int
+		wantBody string
+	}{
+		{name: "delivered", path: path, tester: &fakeTester{result: domain.ChannelTestResult{Delivered: true}},
+			want: http.StatusOK, wantBody: `{"delivered":true}`},
+		{name: "receiver failed", path: path,
+			tester: &fakeTester{result: domain.ChannelTestResult{StatusCode: 503, Error: "unexpected HTTP status code: 503"}},
+			want:   http.StatusOK, wantBody: `{"delivered":false,"status_code":503,"error":"unexpected HTTP status code: 503"}`},
+		{name: "unknown channel", path: path, tester: &fakeTester{err: domain.ErrNotFound}, want: http.StatusNotFound},
+		{name: "database error", path: path, tester: &fakeTester{err: errors.New("database unavailable")}, want: http.StatusInternalServerError},
+		{name: "invalid ID", path: "/api/v1/notification-channels/nope/test", tester: &fakeTester{}, want: http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newChannelServerWithTester(&mockChannelRepository{}, tt.tester)
+			rec := serveChannel(server, http.MethodPost, tt.path, "")
+
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.want, rec.Body)
+			}
+			if tt.wantBody != "" && strings.TrimSpace(rec.Body.String()) != tt.wantBody {
+				t.Errorf("body = %s, want %s", rec.Body, tt.wantBody)
+			}
+			if tt.want == http.StatusOK && tt.tester.gotID != testChannelID {
+				t.Errorf("tested channel %q", tt.tester.gotID)
+			}
+		})
 	}
 }

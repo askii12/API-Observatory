@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/metrics"
+	"github.com/askii12/api-observatory/internal/notify"
 	"github.com/askii12/api-observatory/internal/probe"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
 	"github.com/askii12/api-observatory/internal/tracing"
@@ -76,6 +78,18 @@ func run() error {
 
 	probeEngine := probe.NewHTTPProbe(nil)
 
+	// Webhook delivery reuses the probe's SSRF protection (ADR-0004).
+	notifier, err := notify.NewNotifier(
+		postgres.NewNotificationOutbox(db),
+		notify.NewWebhookSender(probeEngine.Client, notify.DefaultTimeout),
+		cfg.Worker.WorkerID,
+		cfg.Worker.PollInterval,
+		logger,
+	)
+	if err != nil {
+		return fmt.Errorf("create notifier: %w", err)
+	}
+
 	registry := metrics.NewRegistry()
 	workerMetrics := worker.NewMetrics(registry)
 
@@ -134,7 +148,14 @@ func run() error {
 		"log_level", cfg.Log.Level.String(),
 	)
 
-	if err := monitorWorker.Run(ctx); err != nil {
+	// The notifier stops with the same signal; its in-flight deliveries
+	// finish within notify.DefaultTimeout, inside ShutdownTimeout.
+	var notifierDone sync.WaitGroup
+	notifierDone.Go(func() { notifier.Run(ctx) })
+
+	err = monitorWorker.Run(ctx)
+	notifierDone.Wait()
+	if err != nil {
 		return fmt.Errorf("worker stopped with error: %w", err)
 	}
 

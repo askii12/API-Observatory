@@ -41,3 +41,77 @@ type NotificationChannelRepository interface {
 	Update(ctx context.Context, channel *NotificationChannel) error
 	Delete(ctx context.Context, id string) error
 }
+
+// Notification events. opened and resolved match IncidentTransition; test is
+// sent on request and never stored.
+const (
+	NotificationEventOpened   = string(IncidentOpened)
+	NotificationEventResolved = string(IncidentResolved)
+	NotificationEventTest     = "test"
+)
+
+// MaxNotificationAttempts is how many times a notification is tried before
+// it is marked failed (ADR-0004).
+const MaxNotificationAttempts = 10
+
+// notificationBackoff is the wait after the 1st, 2nd, ... failed attempt; the
+// last value repeats. With MaxNotificationAttempts the retries span about
+// 5 h 20 min (ADR-0004 rounds it to 6 hours).
+var notificationBackoff = []time.Duration{
+	30 * time.Second,
+	time.Minute,
+	5 * time.Minute,
+	15 * time.Minute,
+	time.Hour,
+}
+
+// NotificationRetryDelay returns how long to wait before the next attempt
+// after attempts failed ones, and false when no attempt is left.
+func NotificationRetryDelay(attempts int) (time.Duration, bool) {
+	if attempts < 1 || attempts >= MaxNotificationAttempts {
+		return 0, false
+	}
+	return notificationBackoff[min(attempts, len(notificationBackoff))-1], true
+}
+
+// PermanentDeliveryFailure reports whether an HTTP status means retrying is
+// pointless: a 4xx other than 408 Request Timeout and 429 Too Many Requests.
+func PermanentDeliveryFailure(statusCode int) bool {
+	return statusCode >= 400 && statusCode < 500 &&
+		statusCode != 408 && statusCode != 429
+}
+
+// NotificationDelivery is a claimed notification with everything needed to
+// deliver it.
+type NotificationDelivery struct {
+	ID       string
+	Event    string
+	Attempts int // made before this one
+
+	ChannelID     string
+	ChannelURL    string
+	ChannelSecret string
+
+	Incident    Incident
+	MonitorName string
+}
+
+// NotificationOutbox is the delivery side of the outbox. Every method but
+// ClaimDue returns ErrLeaseLost if workerID no longer holds the lease.
+type NotificationOutbox interface {
+	ClaimDue(ctx context.Context, workerID string, limit int, leaseDuration time.Duration) ([]NotificationDelivery, error)
+	MarkSent(ctx context.Context, id, workerID string) error
+	// MarkRetry counts a failed attempt and schedules the next one.
+	MarkRetry(ctx context.Context, id, workerID string, retryAfter time.Duration, lastError string) error
+	// MarkFailed counts a failed attempt and gives up.
+	MarkFailed(ctx context.Context, id, workerID string, lastError string) error
+}
+
+// ChannelTestResult is the outcome of sending a test event to a channel.
+type ChannelTestResult struct {
+	Delivered bool `json:"delivered"`
+	// StatusCode is the receiver's response status; omitted when no
+	// response arrived.
+	StatusCode int    `json:"status_code,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
