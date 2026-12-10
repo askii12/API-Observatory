@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -116,7 +117,7 @@ func (p *HTTPProbe) Check(
 		nil,
 	)
 	if err != nil {
-		return failedResult(result, fmt.Sprintf("create HTTP request: %v", err))
+		return failedResult(result, fmt.Sprintf("create HTTP request: %v", withoutURL(err)))
 	}
 
 	request.Header.Set("User-Agent", "API-Observatory/1.0")
@@ -129,7 +130,7 @@ func (p *HTTPProbe) Check(
 
 		return failedResult(
 			result,
-			fmt.Sprintf("HTTP request failed: %v", err),
+			fmt.Sprintf("HTTP request failed: %v", withoutURL(err)),
 		)
 	}
 	result.LatencyMs = time.Since(startedAt).Milliseconds()
@@ -237,4 +238,19 @@ func failedResult(
 	result.Status = domain.ProbeStatusFailure
 	result.ErrorMessage = &message
 	return result
+}
+
+// withoutURL drops the request URL from errors that quote it.
+//
+// net/http and net/url wrap errors in *url.Error, whose message repeats the
+// whole URL: `Get "https://host/path?token=...": dial tcp ...`. Error messages
+// are stored with every failed probe result, so a secret in the query string
+// would be copied into the result history and outlive a URL change made to
+// rotate it. The monitor's URL is known anyway; the cause is what matters.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }

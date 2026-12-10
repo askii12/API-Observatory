@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -336,4 +337,72 @@ func mustPort(t *testing.T, rawURL string) string {
 	}
 
 	return port
+}
+
+// Failure messages are stored with every probe result, so they must not copy
+// the monitor URL, whose query string may carry a secret.
+func TestHTTPProbeErrorMessagesOmitURL(t *testing.T) {
+	const secret = "s3cr3t-token"
+
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+	})
+
+	tests := []struct {
+		name  string
+		setup func(t *testing.T) (*HTTPProbe, string)
+		want  string
+	}{
+		{
+			name: "timeout",
+			setup: func(t *testing.T) (*HTTPProbe, string) {
+				probe, targetURL, _, _ := newTestProbe(t, slow)
+				return probe, targetURL + "?token=" + secret
+			},
+			want: "HTTP request failed",
+		},
+		{
+			name: "connection refused",
+			setup: func(t *testing.T) (*HTTPProbe, string) {
+				probe, targetURL, _, _ := newTestProbe(t, slow)
+				probe.dialContext = func(context.Context, string, string) (net.Conn, error) {
+					return nil, fmt.Errorf("connection refused")
+				}
+				return probe, targetURL + "?token=" + secret
+			},
+			want: "connection refused",
+		},
+		{
+			name: "unparsable URL",
+			setup: func(t *testing.T) (*HTTPProbe, string) {
+				probe, _, _, _ := newTestProbe(t, slow)
+				return probe, "http://example.com/%zz?token=" + secret
+			},
+			want: "parse target URL",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			probe, targetURL := tt.setup(t)
+
+			result := probe.Check(context.Background(), domain.Monitor{
+				ID:        "test-monitor",
+				URL:       targetURL,
+				TimeoutMs: 50,
+			})
+
+			if result.Status != domain.ProbeStatusFailure || result.ErrorMessage == nil {
+				t.Fatalf("result = %+v, want a failure with a message", result)
+			}
+
+			message := *result.ErrorMessage
+			if strings.Contains(message, secret) || strings.Contains(message, "example.com") {
+				t.Errorf("error message %q contains the URL", message)
+			}
+			if !strings.Contains(message, tt.want) {
+				t.Errorf("error message %q does not contain %q", message, tt.want)
+			}
+		})
+	}
 }

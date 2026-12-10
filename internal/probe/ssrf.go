@@ -62,7 +62,7 @@ func validateTarget(
 ) (*url.URL, []netip.Addr, error) {
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse target URL: %w", err)
+		return nil, nil, fmt.Errorf("parse target URL: %w", withoutURL(err))
 	}
 
 	if parsedURL.Opaque != "" {
