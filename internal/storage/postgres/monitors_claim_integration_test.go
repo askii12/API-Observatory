@@ -20,11 +20,13 @@ func createClaimTestMonitor(
 	t.Helper()
 
 	monitor := domain.Monitor{
-		Name:            name,
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         enabled,
+		Name:              name,
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           enabled,
 	}
 
 	if err := repo.Create(context.Background(), &monitor); err != nil {

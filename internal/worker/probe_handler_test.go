@@ -27,22 +27,19 @@ type fakeProbeResultRepository struct {
 		ctx context.Context,
 		result domain.ProbeResult,
 	) error
+
+	// change is returned by Record when createFn succeeds.
+	change domain.IncidentChange
 }
 
-func (f *fakeProbeResultRepository) Create(
+func (f *fakeProbeResultRepository) Record(
 	ctx context.Context,
 	result domain.ProbeResult,
-) error {
-	return f.createFn(ctx, result)
-}
-
-func (f *fakeProbeResultRepository) ListByMonitorID(
-	context.Context,
-	string,
-	int,
-	int,
-) ([]domain.ProbeResult, error) {
-	return nil, nil
+) (domain.IncidentChange, error) {
+	if err := f.createFn(ctx, result); err != nil {
+		return domain.IncidentChange{}, err
+	}
+	return f.change, nil
 }
 
 func TestNewProbeHandler(t *testing.T) {
@@ -266,4 +263,57 @@ func TestProbeHandlerReturnsRepositoryError(t *testing.T) {
 
 func stringPointer(value string) *string {
 	return &value
+}
+
+func TestProbeHandlerLogsIncidentChanges(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  domain.IncidentChange
+		wantMsg string
+	}{
+		{name: "opened", change: domain.IncidentChange{Transition: domain.IncidentOpened, IncidentID: "incident-1"}, wantMsg: "incident opened"},
+		{name: "resolved", change: domain.IncidentChange{Transition: domain.IncidentResolved, IncidentID: "incident-1"}, wantMsg: "incident resolved"},
+		{name: "unchanged", change: domain.IncidentChange{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := &fakeProbeEngine{
+				checkFn: func(context.Context, domain.Monitor) domain.ProbeResult {
+					return domain.ProbeResult{Status: domain.ProbeStatusFailure}
+				},
+			}
+			results := &fakeProbeResultRepository{
+				createFn: func(context.Context, domain.ProbeResult) error { return nil },
+				change:   tt.change,
+			}
+
+			handler, err := NewProbeHandler(engine, results, nil)
+			if err != nil {
+				t.Fatalf("NewProbeHandler() error = %v", err)
+			}
+			logger, logs := newTestLogger()
+			handler.logger = logger
+
+			if err := handler.Handle(context.Background(), domain.Monitor{ID: "monitor-1", Name: "API"}); err != nil {
+				t.Fatalf("Handle() error = %v", err)
+			}
+
+			records := logs()
+			if tt.wantMsg == "" {
+				if len(records) != 0 {
+					t.Errorf("records = %v, want none", records)
+				}
+				return
+			}
+			if len(records) != 1 {
+				t.Fatalf("records = %d, want 1", len(records))
+			}
+			record := records[0]
+			if record["msg"] != tt.wantMsg || record["incident_id"] != "incident-1" ||
+				record["monitor_id"] != "monitor-1" || record["monitor_name"] != "API" {
+				t.Errorf("record = %v", record)
+			}
+		})
+	}
 }

@@ -3,14 +3,8 @@ package httptransport
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/askii12/api-observatory/internal/domain"
-)
-
-const (
-	defaultResultsLimit = 20
-	maxResultsLimit     = 100
 )
 
 type ProbeResultHandler struct {
@@ -44,41 +38,14 @@ func (h *ProbeResultHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Parse pagination parameters.
-	limit := defaultResultsLimit
-	offset := 0
-
-	query := r.URL.Query()
-
-	if value := query.Get("limit"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed < 1 || parsed > maxResultsLimit {
-			writeError(
-				w,
-				http.StatusBadRequest,
-				"limit must be between 1 and 100",
-			)
-			return
-		}
-
-		limit = parsed
-	}
-
-	if value := query.Get("offset"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed < 0 {
-			writeError(
-				w,
-				http.StatusBadRequest,
-				"offset must be a non-negative integer",
-			)
-			return
-		}
-
-		offset = parsed
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	// 3. Check that the monitor exists.
-	_, err := h.monitorRepo.GetByID(r.Context(), monitorID)
+	_, err = h.monitorRepo.GetByID(r.Context(), monitorID)
 
 	if errors.Is(err, domain.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")

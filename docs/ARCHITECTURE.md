@@ -44,7 +44,8 @@ flowchart LR
 ### PostgreSQL
 - `monitors`: target configuration and schedule metadata.
 - `probe_results`: immutable record of each execution.
-- Future tables: alert rules, incidents, notification attempts.
+- `incidents`: periods during which a monitor kept failing; at most one open per monitor (ADR-0004).
+- Future tables: notification channels and the notification outbox.
 
 ### Redis (deferred)
 Do not add Redis until a concrete need exists, such as distributed scheduling, queue buffering, or shared rate limiting. PostgreSQL-backed scheduling is sufficient for the first single-instance milestone.
@@ -61,7 +62,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 2. API validates and stores it.
 3. Worker selects due enabled monitors.
 4. Worker executes an HTTP request with timeout and redirect restrictions.
-5. Worker writes a probe result and updates next execution time.
+5. Worker writes a probe result and, in the same transaction, applies it to the monitor's alert rule: updates the consecutive-failure counters and opens or resolves an incident (ADR-0004). Then it schedules the next run.
 6. API serves current state and historical results.
 
 ## 5. Initial domain model
@@ -73,6 +74,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - `interval_seconds`: polling interval
 - `timeout_ms`: request timeout
 - `enabled`: whether checks are scheduled
+- `alerts_enabled`, `failure_threshold`, `recovery_threshold`: the alert rule (defaults: on, 3, 1)
 - `created_at`, `updated_at`: UTC timestamps
 - `next_run_at`: UTC timestamp
 
@@ -85,6 +87,14 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - `latency_ms`: nullable integer
 - `error_kind`: nullable controlled category
 - `error_message`: nullable sanitized short message
+
+### Incident
+- `id`: UUID
+- `monitor_id`: UUID
+- `opened_at`: `checked_at` of the probe that opened it
+- `resolved_at`: `checked_at` of the probe that resolved it; null while open
+- `failure_count`: consecutive failures when it opened
+- `last_error`: error of the latest failed probe while open
 
 ## 6. Reliability and concurrency
 

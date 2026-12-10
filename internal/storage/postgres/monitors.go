@@ -19,15 +19,44 @@ func NewMonitorRepository(db *sql.DB) *MonitorRepository {
 	return &MonitorRepository{db: db}
 }
 
+// monitorColumns lists the columns scanMonitor reads, in its order.
+const monitorColumns = `
+	id, name, url, interval_seconds, timeout_ms, enabled,
+	alerts_enabled, failure_threshold, recovery_threshold,
+	next_run_at, created_at, updated_at`
+
+// rowScanner is satisfied by *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
+	return row.Scan(
+		&monitor.ID,
+		&monitor.Name,
+		&monitor.URL,
+		&monitor.IntervalSeconds,
+		&monitor.TimeoutMs,
+		&monitor.Enabled,
+		&monitor.AlertsEnabled,
+		&monitor.FailureThreshold,
+		&monitor.RecoveryThreshold,
+		&monitor.NextRunAt,
+		&monitor.CreatedAt,
+		&monitor.UpdatedAt,
+	)
+}
+
 func (r *MonitorRepository) Create(
 	ctx context.Context,
 	monitor *domain.Monitor,
 ) error {
 	query := `
 		INSERT INTO monitors (
-			name, url, interval_seconds, timeout_ms, enabled
+			name, url, interval_seconds, timeout_ms, enabled,
+			alerts_enabled, failure_threshold, recovery_threshold
 		)
-		VALUES ($1, $2, $3, $4, $5)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING
 			id, next_run_at, created_at, updated_at
 	`
@@ -40,6 +69,9 @@ func (r *MonitorRepository) Create(
 		monitor.IntervalSeconds,
 		monitor.TimeoutMs,
 		monitor.Enabled,
+		monitor.AlertsEnabled,
+		monitor.FailureThreshold,
+		monitor.RecoveryThreshold,
 	).Scan(
 		&monitor.ID,
 		&monitor.NextRunAt,
@@ -51,11 +83,7 @@ func (r *MonitorRepository) Create(
 func (r *MonitorRepository) List(
 	ctx context.Context,
 ) ([]domain.Monitor, error) {
-	query := `
-		SELECT
-			id, name, url, interval_seconds,
-			timeout_ms, enabled, next_run_at,
-			created_at, updated_at
+	query := `SELECT ` + monitorColumns + `
 		FROM monitors
 		ORDER BY created_at DESC
 	`
@@ -71,18 +99,7 @@ func (r *MonitorRepository) List(
 	for rows.Next() {
 		var monitor domain.Monitor
 
-		err := rows.Scan(
-			&monitor.ID,
-			&monitor.Name,
-			&monitor.URL,
-			&monitor.IntervalSeconds,
-			&monitor.TimeoutMs,
-			&monitor.Enabled,
-			&monitor.NextRunAt,
-			&monitor.CreatedAt,
-			&monitor.UpdatedAt,
-		)
-		if err != nil {
+		if err := scanMonitor(rows, &monitor); err != nil {
 			return nil, err
 		}
 
@@ -100,28 +117,14 @@ func (r *MonitorRepository) GetByID(
 	ctx context.Context,
 	id string,
 ) (*domain.Monitor, error) {
-	query := `
-		SELECT
-			id, name, url, interval_seconds,
-			timeout_ms, enabled, next_run_at,
-			created_at, updated_at
+	query := `SELECT ` + monitorColumns + `
 		FROM monitors
 		WHERE id = $1
 	`
 
 	var monitor domain.Monitor
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&monitor.ID,
-		&monitor.Name,
-		&monitor.URL,
-		&monitor.IntervalSeconds,
-		&monitor.TimeoutMs,
-		&monitor.Enabled,
-		&monitor.NextRunAt,
-		&monitor.CreatedAt,
-		&monitor.UpdatedAt,
-	)
+	err := scanMonitor(r.db.QueryRowContext(ctx, query, id), &monitor)
 
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return nil, fmt.Errorf("monitor %s: %w", id, domain.ErrNotFound)
@@ -133,6 +136,9 @@ func (r *MonitorRepository) GetByID(
 	return &monitor, nil
 }
 
+// Update replaces the monitor's editable fields. It does not touch the
+// schedule or the alert counters: a changed threshold applies from the next
+// probe on, to the streak so far.
 func (r *MonitorRepository) Update(
 	ctx context.Context,
 	monitor *domain.Monitor,
@@ -145,15 +151,14 @@ func (r *MonitorRepository) Update(
 			interval_seconds = $3,
 			timeout_ms = $4,
 			enabled = $5,
+			alerts_enabled = $6,
+			failure_threshold = $7,
+			recovery_threshold = $8,
 			updated_at = NOW()
-		WHERE id = $6
-		RETURNING
-			id, name, url, interval_seconds,
-			timeout_ms, enabled, next_run_at,
-			created_at, updated_at
-	`
+		WHERE id = $9
+		RETURNING ` + monitorColumns
 
-	err := r.db.QueryRowContext(
+	err := scanMonitor(r.db.QueryRowContext(
 		ctx,
 		query,
 		monitor.Name,
@@ -161,18 +166,11 @@ func (r *MonitorRepository) Update(
 		monitor.IntervalSeconds,
 		monitor.TimeoutMs,
 		monitor.Enabled,
+		monitor.AlertsEnabled,
+		monitor.FailureThreshold,
+		monitor.RecoveryThreshold,
 		monitor.ID,
-	).Scan(
-		&monitor.ID,
-		&monitor.Name,
-		&monitor.URL,
-		&monitor.IntervalSeconds,
-		&monitor.TimeoutMs,
-		&monitor.Enabled,
-		&monitor.NextRunAt,
-		&monitor.CreatedAt,
-		&monitor.UpdatedAt,
-	)
+	), monitor)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return fmt.Errorf("monitor %s: %w", monitor.ID, domain.ErrNotFound)
 	}
@@ -226,6 +224,8 @@ func (r *MonitorRepository) ClaimDue(
 		return nil, fmt.Errorf("lease duration must be at least one microsecond")
 	}
 
+	// RETURNING lists monitorColumns qualified with m: due_monitors also has
+	// an id column.
 	const query = `
         WITH due_monitors AS (
             SELECT id
@@ -247,15 +247,9 @@ func (r *MonitorRepository) ClaimDue(
         FROM due_monitors AS due
         WHERE m.id = due.id
         RETURNING
-            m.id,
-            m.name,
-            m.url,
-            m.interval_seconds,
-            m.timeout_ms,
-            m.enabled,
-            m.next_run_at,
-            m.created_at,
-            m.updated_at
+            m.id, m.name, m.url, m.interval_seconds, m.timeout_ms, m.enabled,
+            m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
+            m.next_run_at, m.created_at, m.updated_at
     `
 
 	rows, err := r.db.QueryContext(
@@ -275,17 +269,7 @@ func (r *MonitorRepository) ClaimDue(
 	for rows.Next() {
 		var monitor domain.Monitor
 
-		if err := rows.Scan(
-			&monitor.ID,
-			&monitor.Name,
-			&monitor.URL,
-			&monitor.IntervalSeconds,
-			&monitor.TimeoutMs,
-			&monitor.Enabled,
-			&monitor.NextRunAt,
-			&monitor.CreatedAt,
-			&monitor.UpdatedAt,
-		); err != nil {
+		if err := scanMonitor(rows, &monitor); err != nil {
 			return nil, fmt.Errorf("scan claimed monitor: %w", err)
 		}
 

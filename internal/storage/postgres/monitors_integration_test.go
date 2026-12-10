@@ -68,11 +68,13 @@ func TestMonitorRepositoryCRUD(t *testing.T) {
 	ctx := context.Background()
 
 	monitor := &domain.Monitor{
-		Name:            "Integration Test API",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		Name:              "Integration Test API",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 
 	// CREATE
@@ -164,12 +166,14 @@ func TestMonitorRepositoryUpdateAndGetNotFound(t *testing.T) {
 	const missingID = "00000000-0000-0000-0000-000000000000"
 
 	monitor := &domain.Monitor{
-		ID:              missingID,
-		Name:            "Missing",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		ID:                missingID,
+		Name:              "Missing",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 
 	if err := repo.Update(ctx, monitor); !errors.Is(err, domain.ErrNotFound) {
@@ -194,12 +198,14 @@ func TestMonitorRepositoryInvalidIDIsNotFound(t *testing.T) {
 	}
 
 	monitor := &domain.Monitor{
-		ID:              invalidID,
-		Name:            "Invalid",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		ID:                invalidID,
+		Name:              "Invalid",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 	if err := repo.Update(ctx, monitor); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("Update() error = %v, want domain.ErrNotFound", err)

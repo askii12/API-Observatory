@@ -16,11 +16,13 @@ func createTestMonitor(
 	t.Helper()
 
 	monitor := &domain.Monitor{
-		Name:            "Probe Result Integration Test",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		Name:              "Probe Result Integration Test",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 
 	if err := repo.Create(context.Background(), monitor); err != nil {

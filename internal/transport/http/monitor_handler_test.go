@@ -365,12 +365,15 @@ func TestUpdateMonitor(t *testing.T) {
 	repo := &mockMonitorRepository{
 		monitors: []domain.Monitor{
 			{
-				ID:              "495535e8-22f5-424b-9d70-dcffff7bf17f",
-				Name:            "GitHub",
-				URL:             "https://github.com",
-				IntervalSeconds: 60,
-				TimeoutMs:       5000,
-				Enabled:         true,
+				ID:                "495535e8-22f5-424b-9d70-dcffff7bf17f",
+				Name:              "GitHub",
+				URL:               "https://github.com",
+				IntervalSeconds:   60,
+				TimeoutMs:         5000,
+				Enabled:           true,
+				AlertsEnabled:     true,
+				FailureThreshold:  4,
+				RecoveryThreshold: 2,
 			},
 		},
 	}

@@ -16,10 +16,21 @@ func NewProbeResultRepository(db *sql.DB) *ProbeResultRepository {
 	return &ProbeResultRepository{db: db}
 }
 
+// Create inserts a probe result without evaluating alerts. The worker uses
+// Record; Create remains for tests and data seeding.
 func (r *ProbeResultRepository) Create(
 	ctx context.Context,
 	result domain.ProbeResult,
 ) error {
+	return insertProbeResult(ctx, r.db, result)
+}
+
+// execer is satisfied by *sql.DB and *sql.Tx.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func insertProbeResult(ctx context.Context, db execer, result domain.ProbeResult) error {
 	const query = `
 		INSERT INTO probe_results (
 			monitor_id,
@@ -32,7 +43,7 @@ func (r *ProbeResultRepository) Create(
 		VALUES ($1, $2, $3, $4, $5, $6)
 	`
 
-	_, err := r.db.ExecContext(
+	_, err := db.ExecContext(
 		ctx,
 		query,
 		result.MonitorID,

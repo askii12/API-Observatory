@@ -155,9 +155,9 @@ func TestProbeResultHandlerDefaultPagination(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", rec.Code)
 	}
 
-	if resultRepo.limit != defaultResultsLimit {
+	if resultRepo.limit != defaultPageLimit {
 		t.Errorf("expected default limit %d, got %d",
-			defaultResultsLimit, resultRepo.limit)
+			defaultPageLimit, resultRepo.limit)
 	}
 
 	if resultRepo.offset != 0 {

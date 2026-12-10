@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -14,16 +15,18 @@ import (
 
 type ProbeHandler struct {
 	engine  probe.Engine
-	results domain.ProbeResultRepository
+	results domain.ProbeRecorder
 	metrics *Metrics
 	tracer  trace.Tracer
+	// logger is slog.Default(), which cmd/worker configures; tests replace it.
+	logger *slog.Logger
 }
 
 // NewProbeHandler creates a handler that probes a monitor and saves the
 // result. Nil metrics fall back to collectors that are not exported.
 func NewProbeHandler(
 	engine probe.Engine,
-	results domain.ProbeResultRepository,
+	results domain.ProbeRecorder,
 	metrics *Metrics,
 ) (*ProbeHandler, error) {
 	if engine == nil {
@@ -31,7 +34,7 @@ func NewProbeHandler(
 	}
 
 	if results == nil {
-		return nil, errors.New("probe result repository must not be nil")
+		return nil, errors.New("probe recorder must not be nil")
 	}
 
 	if metrics == nil {
@@ -43,6 +46,7 @@ func NewProbeHandler(
 		results: results,
 		metrics: metrics,
 		tracer:  defaultTracer(),
+		logger:  slog.Default(),
 	}, nil
 }
 
@@ -59,11 +63,23 @@ func (h *ProbeHandler) Handle(
 		result.MonitorID = monitor.ID
 	}
 
-	if err := h.results.Create(ctx, result); err != nil {
+	change, err := h.results.Record(ctx, result)
+	if err != nil {
 		return fmt.Errorf(
 			"save probe result for monitor %s: %w",
 			monitor.ID,
 			err,
+		)
+	}
+
+	if change.Transition != domain.IncidentUnchanged {
+		h.logger.InfoContext(
+			ctx,
+			"incident "+string(change.Transition),
+			"incident_id", change.IncidentID,
+			"monitor_id", monitor.ID,
+			"monitor_name", monitor.Name,
+			traceIDAttr(ctx),
 		)
 	}
 

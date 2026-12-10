@@ -26,6 +26,17 @@ The API saturates at about **1,300 req/s** in this setup: beyond that, latency g
 1. **Analytics dominates the CPU.** A CPU profile at 1000 req/s puts 38% of the CPU in the analytics handler, which serves 20% of the requests. About half of that is JSON encoding: the default response (24 h in 5-minute buckets, availability and latency timelines) holds 576 buckets and is about **95 KB, even for a monitor with no results**. The rest is the timeline queries and scanning their rows.
 2. **The rest of the CPU** is network I/O system calls, garbage collection and row scanning; there is no single hot spot in the request path, logging or metrics.
 
+## Worker write path with alerting (M4)
+
+Since ADR-0004 the worker saves a result with `Record`: one transaction that locks the monitor row, inserts the result, updates the alert counters and opens or resolves an incident. Measured sequentially against the local Docker PostgreSQL, 3 × 2000 writes for one monitor:
+
+| Write | Time per result |
+|---|---|
+| `Create` (plain insert, before M4) | ~1.4 ms |
+| `Record` | ~3.9 ms |
+
+The extra cost is the round trips (five statements instead of one) and the explicit transaction. It does not matter at the current scale: a probe itself takes tens to thousands of milliseconds, and the row lock only serializes results of the same monitor, so different monitors are written in parallel.
+
 ## Possible next steps
 
 Not done yet; each needs its own measurement:

@@ -35,8 +35,8 @@ Status as of 2026-12-10: M0–M3 are done. Notes in italics record where the imp
 - [x] Load tests and profiling — *baseline and findings in `docs/PERFORMANCE.md`*
 
 ## M4 — Alerts
-- [ ] Alert rules
-- [ ] Incident lifecycle
+- [x] Alert rules — *consecutive failures/recoveries per monitor (ADR-0004)*
+- [x] Incident lifecycle — *opened and resolved in the probe result transaction; `/api/v1/incidents`*
 - [ ] Notification abstraction
 - [ ] Webhook delivery and retry policy
 

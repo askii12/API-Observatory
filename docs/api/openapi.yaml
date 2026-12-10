@@ -29,6 +29,8 @@ tags:
     description: HTTP endpoints to probe on a schedule.
   - name: Results
     description: Probe results and the analytics computed from them.
+  - name: Incidents
+    description: Periods during which a monitor kept failing (see the alert fields of Monitor).
   - name: Health
     description: Liveness and readiness checks for orchestrators.
 
@@ -173,8 +175,11 @@ paths:
       tags: [Monitors]
       summary: Replace a monitor
       description: |
-        Replaces every editable field: all of them are required, `enabled`
-        included. Changing the interval does not move the next run.
+        Replaces the monitor's fields. All are required, `enabled` included,
+        except the alert fields: omitted, they keep their current values, so
+        clients written before alerting keep working. Changing the interval
+        does not move the next run; changing a threshold applies from the
+        next probe on.
       operationId: updateMonitor
       requestBody:
         required: true
@@ -273,6 +278,46 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/monitors/{id}/incidents:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Incidents]
+      summary: List a monitor's incidents
+      description: Incidents of one monitor, newest first.
+      operationId: listMonitorIncidents
+      parameters:
+        - $ref: "#/components/parameters/IncidentStatus"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          $ref: "#/components/responses/IncidentPage"
+        "400":
+          $ref: "#/components/responses/InvalidListParameters"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/incidents:
+    get:
+      tags: [Incidents]
+      summary: List incidents
+      description: Incidents of all monitors, newest first.
+      operationId: listIncidents
+      parameters:
+        - $ref: "#/components/parameters/IncidentStatus"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          $ref: "#/components/responses/IncidentPage"
+        "400":
+          $ref: "#/components/responses/InvalidListParameters"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/monitors/{id}/analytics:
     parameters:
       - $ref: "#/components/parameters/MonitorID"
@@ -354,8 +399,51 @@ components:
       schema:
         type: string
         format: uuid
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    IncidentStatus:
+      name: status
+      in: query
+      description: Only open or only resolved incidents; both when omitted.
+      schema:
+        type: string
+        enum: [open, resolved]
 
   responses:
+    IncidentPage:
+      description: One page of incidents.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/IncidentPage"
+    InvalidListParameters:
+      description: |
+        `invalid monitor ID`, `status must be open or resolved`,
+        `limit must be between 1 and 100` or
+        `offset must be a non-negative integer`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     InvalidMonitorID:
       description: "`invalid monitor ID`: the ID is not a UUID."
       headers:
@@ -418,6 +506,9 @@ components:
         - interval_seconds
         - timeout_ms
         - enabled
+        - alerts_enabled
+        - failure_threshold
+        - recovery_threshold
         - next_run_at
         - created_at
         - updated_at
@@ -437,6 +528,15 @@ components:
         enabled:
           type: boolean
           description: Disabled monitors are never probed.
+        alerts_enabled:
+          type: boolean
+          description: |
+            Whether failures open incidents. A recovery still resolves
+            an open incident when alerts are off.
+        failure_threshold:
+          $ref: "#/components/schemas/FailureThreshold"
+        recovery_threshold:
+          $ref: "#/components/schemas/RecoveryThreshold"
         next_run_at:
           type: string
           format: date-time
@@ -464,6 +564,13 @@ components:
         enabled:
           type: boolean
           default: true
+        alerts_enabled:
+          type: boolean
+          default: true
+        failure_threshold:
+          $ref: "#/components/schemas/FailureThreshold"
+        recovery_threshold:
+          $ref: "#/components/schemas/RecoveryThreshold"
 
     UpdateMonitorRequest:
       type: object
@@ -480,6 +587,13 @@ components:
           $ref: "#/components/schemas/TimeoutMs"
         enabled:
           type: boolean
+        alerts_enabled:
+          type: boolean
+          description: Omitted keeps the current value.
+        failure_threshold:
+          $ref: "#/components/schemas/FailureThreshold"
+        recovery_threshold:
+          $ref: "#/components/schemas/RecoveryThreshold"
 
     MonitorName:
       type: string
@@ -495,6 +609,20 @@ components:
         to a private address; such probes then fail with an error result,
         since the prober only connects to public addresses.
       examples: [https://example.com/health]
+
+    FailureThreshold:
+      type: integer
+      minimum: 1
+      maximum: 100
+      default: 3
+      description: Consecutive failed probes that open an incident.
+
+    RecoveryThreshold:
+      type: integer
+      minimum: 1
+      maximum: 100
+      default: 1
+      description: Consecutive successful probes that resolve an open incident.
 
     IntervalSeconds:
       type: integer
@@ -535,6 +663,44 @@ components:
         checked_at:
           type: string
           format: date-time
+
+    Incident:
+      type: object
+      required: [id, monitor_id, opened_at, resolved_at, failure_count, last_error]
+      properties:
+        id:
+          type: string
+          format: uuid
+        monitor_id:
+          type: string
+          format: uuid
+        opened_at:
+          type: string
+          format: date-time
+          description: When the probe that opened the incident ran.
+        resolved_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the probe that resolved it ran; null while open.
+        failure_count:
+          type: integer
+          description: Consecutive failures when the incident opened.
+        last_error:
+          type: [string, "null"]
+          description: Error of the latest failed probe while the incident was open.
+
+    IncidentPage:
+      type: object
+      required: [data, limit, offset]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Incident"
+        limit:
+          type: integer
+        offset:
+          type: integer
 
     ProbeResultPage:
       type: object

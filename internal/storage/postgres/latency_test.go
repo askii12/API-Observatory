@@ -16,11 +16,13 @@ func TestAnalyticsRepositoryLatencyTimeline(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 
 	monitor := &domain.Monitor{
-		Name:            "Latency Timeline Test",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		Name:              "Latency Timeline Test",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 
 	if err := monitorRepo.Create(ctx, monitor); err != nil {
@@ -105,11 +107,13 @@ func TestAnalyticsRepositoryLatencyTimelinePartialBucket(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 
 	monitor := &domain.Monitor{
-		Name:            "Partial Latency Bucket Test",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		Name:              "Partial Latency Bucket Test",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 
 	if err := monitorRepo.Create(ctx, monitor); err != nil {
@@ -209,11 +213,13 @@ func TestAnalyticsRepositoryLatencyTimelineOnlyFailures(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 
 	monitor := &domain.Monitor{
-		Name:            "Latency Only Failures Test",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		Name:              "Latency Only Failures Test",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 
 	if err := monitorRepo.Create(ctx, monitor); err != nil {

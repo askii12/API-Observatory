@@ -157,6 +157,7 @@ func newRouter(db *sql.DB) http.Handler {
 	monitorRepo := postgres.NewMonitorRepository(db)
 	probeResultRepo := postgres.NewProbeResultRepository(db)
 	analyticsRepo := postgres.NewAnalyticsRepository(db)
+	incidentRepo := postgres.NewIncidentRepository(db)
 
 	// Initialize handlers.
 	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
@@ -168,6 +169,7 @@ func newRouter(db *sql.DB) http.Handler {
 		monitorRepo,
 		analyticsRepo,
 	)
+	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo)
 	healthHandler := httptransport.NewHealthHandler(db)
 
 	mux := http.NewServeMux()
@@ -190,6 +192,11 @@ func newRouter(db *sql.DB) http.Handler {
 		"GET /api/v1/monitors/{id}/analytics",
 		analyticsHandler.Get,
 	)
+	mux.HandleFunc(
+		"GET /api/v1/monitors/{id}/incidents",
+		incidentHandler.ListByMonitor,
+	)
+	mux.HandleFunc("GET /api/v1/incidents", incidentHandler.List)
 
 	return mux
 }

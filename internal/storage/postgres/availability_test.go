@@ -249,11 +249,13 @@ func TestAnalyticsRepositoryAvailabilityTimelineOnlyFailures(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 
 	monitor := &domain.Monitor{
-		Name:            "Availability Only Failures Test",
-		URL:             "https://example.com",
-		IntervalSeconds: 60,
-		TimeoutMs:       5000,
-		Enabled:         true,
+		Name:              "Availability Only Failures Test",
+		URL:               "https://example.com",
+		IntervalSeconds:   60,
+		TimeoutMs:         5000,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		Enabled:           true,
 	}
 
 	if err := monitorRepo.Create(ctx, monitor); err != nil {

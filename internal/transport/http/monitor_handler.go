@@ -26,6 +26,8 @@ type createMonitorRequest struct {
 	IntervalSeconds *int   `json:"interval_seconds"`
 	TimeoutMs       *int   `json:"timeout_ms"`
 	Enabled         *bool  `json:"enabled"`
+
+	alertFields
 }
 
 type updateMonitorRequest struct {
@@ -34,6 +36,38 @@ type updateMonitorRequest struct {
 	IntervalSeconds int    `json:"interval_seconds"`
 	TimeoutMs       int    `json:"timeout_ms"`
 	Enabled         *bool  `json:"enabled"`
+
+	alertFields
+}
+
+// alertFields are optional in both requests, so clients written before
+// alerting existed keep working: omitted on create they take the defaults,
+// omitted on update they keep the current values.
+type alertFields struct {
+	AlertsEnabled     *bool `json:"alerts_enabled"`
+	FailureThreshold  *int  `json:"failure_threshold"`
+	RecoveryThreshold *int  `json:"recovery_threshold"`
+}
+
+// apply sets the fields that were given on monitor.
+func (a alertFields) apply(monitor *domain.Monitor) {
+	if a.AlertsEnabled != nil {
+		monitor.AlertsEnabled = *a.AlertsEnabled
+	}
+	if a.FailureThreshold != nil {
+		monitor.FailureThreshold = *a.FailureThreshold
+	}
+	if a.RecoveryThreshold != nil {
+		monitor.RecoveryThreshold = *a.RecoveryThreshold
+	}
+}
+
+func (a alertFields) complete() bool {
+	return a.AlertsEnabled != nil && a.FailureThreshold != nil && a.RecoveryThreshold != nil
+}
+
+func validThreshold(value int) bool {
+	return value >= 1 && value <= domain.MaxAlertThreshold
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {
@@ -134,11 +168,20 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	monitor := &domain.Monitor{
-		Name:            strings.TrimSpace(req.Name),
-		URL:             req.URL,
-		IntervalSeconds: interval,
-		TimeoutMs:       timeout,
-		Enabled:         enabled,
+		Name:              strings.TrimSpace(req.Name),
+		URL:               req.URL,
+		IntervalSeconds:   interval,
+		TimeoutMs:         timeout,
+		Enabled:           enabled,
+		AlertsEnabled:     true,
+		FailureThreshold:  domain.DefaultFailureThreshold,
+		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+	}
+	req.alertFields.apply(monitor)
+
+	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) {
+		writeError(w, http.StatusBadRequest, "invalid monitor fields")
+		return
 	}
 
 	if err := h.repo.Create(r.Context(), monitor); err != nil {
@@ -208,6 +251,28 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		IntervalSeconds: req.IntervalSeconds,
 		TimeoutMs:       req.TimeoutMs,
 		Enabled:         *req.Enabled,
+	}
+
+	// Omitted alert fields keep their current values.
+	if !req.alertFields.complete() {
+		current, err := h.repo.GetByID(r.Context(), id)
+		if errors.Is(err, domain.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "monitor not found")
+			return
+		}
+		if err != nil {
+			writeInternalError(w, r, "failed to get monitor", err)
+			return
+		}
+		monitor.AlertsEnabled = current.AlertsEnabled
+		monitor.FailureThreshold = current.FailureThreshold
+		monitor.RecoveryThreshold = current.RecoveryThreshold
+	}
+	req.alertFields.apply(monitor)
+
+	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) {
+		writeError(w, http.StatusBadRequest, "invalid monitor fields")
+		return
 	}
 
 	err := h.repo.Update(r.Context(), monitor)
