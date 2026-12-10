@@ -106,7 +106,7 @@ func (r *MonitorRepository) GetByID(
 			timeout_ms, enabled, next_run_at,
 			created_at, updated_at
 		FROM monitors
-		WHERE id::text = $1
+		WHERE id = $1
 	`
 
 	var monitor domain.Monitor
@@ -123,7 +123,7 @@ func (r *MonitorRepository) GetByID(
 		&monitor.UpdatedAt,
 	)
 
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return nil, fmt.Errorf("monitor %s: %w", id, domain.ErrNotFound)
 	}
 	if err != nil {
@@ -146,7 +146,7 @@ func (r *MonitorRepository) Update(
 			timeout_ms = $4,
 			enabled = $5,
 			updated_at = NOW()
-		WHERE id::text = $6
+		WHERE id = $6
 		RETURNING
 			id, name, url, interval_seconds,
 			timeout_ms, enabled, next_run_at,
@@ -173,7 +173,7 @@ func (r *MonitorRepository) Update(
 		&monitor.CreatedAt,
 		&monitor.UpdatedAt,
 	)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return fmt.Errorf("monitor %s: %w", monitor.ID, domain.ErrNotFound)
 	}
 
@@ -184,9 +184,12 @@ func (r *MonitorRepository) Delete(
 	ctx context.Context,
 	id string,
 ) error {
-	query := `DELETE FROM monitors WHERE id::text = $1`
+	query := `DELETE FROM monitors WHERE id = $1`
 
 	result, err := r.db.ExecContext(ctx, query, id)
+	if isInvalidID(err) {
+		return fmt.Errorf("monitor %s: %w", id, domain.ErrNotFound)
+	}
 	if err != nil {
 		return err
 	}
@@ -319,7 +322,7 @@ func (r *MonitorRepository) Complete(
             next_run_at = NOW() + (interval_seconds * INTERVAL '1 second'),
             lease_owner = NULL,
             lease_expires_at = NULL
-        WHERE id::text = $1
+        WHERE id = $1
           AND lease_owner = $2
           AND lease_expires_at > NOW()
     `
@@ -374,7 +377,7 @@ func (r *MonitorRepository) Release(
             next_run_at = NOW() + ($3 * INTERVAL '1 microsecond'),
             lease_owner = NULL,
             lease_expires_at = NULL
-        WHERE id::text = $1
+        WHERE id = $1
           AND lease_owner = $2
           AND lease_expires_at > NOW()
     `

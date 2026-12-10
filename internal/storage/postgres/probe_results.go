@@ -3,10 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -120,11 +117,3 @@ func (r *ProbeResultRepository) ListByMonitorID(
 }
 
 var _ domain.ProbeResultRepository = (*ProbeResultRepository)(nil)
-
-// foreignKeyViolation is the PostgreSQL SQLSTATE for foreign_key_violation.
-const foreignKeyViolation = "23503"
-
-func isForeignKeyViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == foreignKeyViolation
-}

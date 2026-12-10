@@ -180,3 +180,32 @@ func TestMonitorRepositoryUpdateAndGetNotFound(t *testing.T) {
 		t.Errorf("GetByID() error = %v, want domain.ErrNotFound", err)
 	}
 }
+
+// An ID that is not a UUID cannot exist; the repository reports it as not
+// found rather than surfacing PostgreSQL's parse error.
+func TestMonitorRepositoryInvalidIDIsNotFound(t *testing.T) {
+	_, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	const invalidID = "not-a-uuid"
+
+	if _, err := repo.GetByID(ctx, invalidID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("GetByID() error = %v, want domain.ErrNotFound", err)
+	}
+
+	monitor := &domain.Monitor{
+		ID:              invalidID,
+		Name:            "Invalid",
+		URL:             "https://example.com",
+		IntervalSeconds: 60,
+		TimeoutMs:       5000,
+		Enabled:         true,
+	}
+	if err := repo.Update(ctx, monitor); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("Update() error = %v, want domain.ErrNotFound", err)
+	}
+
+	if err := repo.Delete(ctx, invalidID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("Delete() error = %v, want domain.ErrNotFound", err)
+	}
+}
