@@ -1,7 +1,6 @@
 package httptransport
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -169,7 +168,7 @@ func (h *MonitorHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	monitor, err := h.repo.GetByID(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, domain.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")
 		return
 	}
@@ -213,7 +212,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	err := h.repo.Update(r.Context(), monitor)
 
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, domain.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")
 		return
 	}
@@ -235,7 +234,7 @@ func (h *MonitorHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	err := h.repo.Delete(r.Context(), id)
 
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, domain.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")
 		return
 	}

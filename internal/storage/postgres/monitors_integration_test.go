@@ -140,8 +140,8 @@ func TestMonitorRepositoryCRUD(t *testing.T) {
 
 	// VERIFY DELETION
 	_, err = repo.GetByID(ctx, monitor.ID)
-	if !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("expected sql.ErrNoRows after deletion, got %v", err)
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("expected domain.ErrNotFound after deletion, got %v", err)
 	}
 }
 
@@ -150,7 +150,33 @@ func TestMonitorRepositoryDeleteNotFound(t *testing.T) {
 
 	err := repo.Delete(context.Background(), "00000000-0000-0000-0000-000000000000")
 
-	if !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("expected sql.ErrNoRows, got %v", err)
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("expected domain.ErrNotFound, got %v", err)
+	}
+}
+
+// Update and GetByID report a missing monitor as domain.ErrNotFound, not as a
+// database/sql error, so handlers need not know the storage implementation.
+func TestMonitorRepositoryUpdateAndGetNotFound(t *testing.T) {
+	_, repo := setupIntegrationDB(t)
+	ctx := context.Background()
+
+	const missingID = "00000000-0000-0000-0000-000000000000"
+
+	monitor := &domain.Monitor{
+		ID:              missingID,
+		Name:            "Missing",
+		URL:             "https://example.com",
+		IntervalSeconds: 60,
+		TimeoutMs:       5000,
+		Enabled:         true,
+	}
+
+	if err := repo.Update(ctx, monitor); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("Update() error = %v, want domain.ErrNotFound", err)
+	}
+
+	if _, err := repo.GetByID(ctx, missingID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("GetByID() error = %v, want domain.ErrNotFound", err)
 	}
 }

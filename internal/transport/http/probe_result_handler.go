@@ -1,7 +1,6 @@
 package httptransport
 
 import (
-	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
@@ -81,7 +80,7 @@ func (h *ProbeResultHandler) List(w http.ResponseWriter, r *http.Request) {
 	// 3. Check that the monitor exists.
 	_, err := h.monitorRepo.GetByID(r.Context(), monitorID)
 
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, domain.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")
 		return
 	}

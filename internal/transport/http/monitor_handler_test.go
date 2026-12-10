@@ -2,7 +2,6 @@ package httptransport
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,7 +63,7 @@ func (m *mockMonitorRepository) GetByID(
 		}
 	}
 
-	return nil, sql.ErrNoRows
+	return nil, domain.ErrNotFound
 }
 
 func (m *mockMonitorRepository) Update(
@@ -86,7 +85,7 @@ func (m *mockMonitorRepository) Update(
 		}
 	}
 
-	return sql.ErrNoRows
+	return domain.ErrNotFound
 }
 
 func (m *mockMonitorRepository) Delete(
@@ -107,7 +106,7 @@ func (m *mockMonitorRepository) Delete(
 		}
 	}
 
-	return sql.ErrNoRows
+	return domain.ErrNotFound
 }
 func (m *mockMonitorRepository) Complete(
 	ctx context.Context,

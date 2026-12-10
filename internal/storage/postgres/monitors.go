@@ -124,7 +124,7 @@ func (r *MonitorRepository) GetByID(
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, sql.ErrNoRows
+		return nil, fmt.Errorf("monitor %s: %w", id, domain.ErrNotFound)
 	}
 	if err != nil {
 		return nil, err
@@ -153,7 +153,7 @@ func (r *MonitorRepository) Update(
 			created_at, updated_at
 	`
 
-	return r.db.QueryRowContext(
+	err := r.db.QueryRowContext(
 		ctx,
 		query,
 		monitor.Name,
@@ -173,6 +173,11 @@ func (r *MonitorRepository) Update(
 		&monitor.CreatedAt,
 		&monitor.UpdatedAt,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("monitor %s: %w", monitor.ID, domain.ErrNotFound)
+	}
+
+	return err
 }
 
 func (r *MonitorRepository) Delete(
@@ -192,7 +197,7 @@ func (r *MonitorRepository) Delete(
 	}
 
 	if affected == 0 {
-		return sql.ErrNoRows
+		return fmt.Errorf("monitor %s: %w", id, domain.ErrNotFound)
 	}
 
 	return nil

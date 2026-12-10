@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -24,6 +25,13 @@ type Monitor struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
+// ErrNotFound is returned when the requested entity does not exist. Repositories
+// return it (possibly wrapped) instead of storage-specific errors such as
+// sql.ErrNoRows, so callers do not depend on the storage implementation.
+var ErrNotFound = errors.New("not found")
+
+// MonitorRepository stores monitors. GetByID, Update and Delete return
+// ErrNotFound when no monitor has the given ID.
 type MonitorRepository interface {
 	Create(ctx context.Context, monitor *Monitor) error
 	List(ctx context.Context) ([]Monitor, error)
