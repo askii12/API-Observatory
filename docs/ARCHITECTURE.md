@@ -45,7 +45,8 @@ flowchart LR
 - `monitors`: target configuration and schedule metadata.
 - `probe_results`: immutable record of each execution.
 - `incidents`: periods during which a monitor kept failing; at most one open per monitor (ADR-0004).
-- Future tables: notification channels and the notification outbox.
+- `notification_channels`: webhook targets; every enabled channel receives every incident (ADR-0004). The signing secret is stored but never returned by the API.
+- `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker.
 
 ### Redis (deferred)
 Do not add Redis until a concrete need exists, such as distributed scheduling, queue buffering, or shared rate limiting. PostgreSQL-backed scheduling is sufficient for the first single-instance milestone.
@@ -62,7 +63,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 2. API validates and stores it.
 3. Worker selects due enabled monitors.
 4. Worker executes an HTTP request with timeout and redirect restrictions.
-5. Worker writes a probe result and, in the same transaction, applies it to the monitor's alert rule: updates the consecutive-failure counters and opens or resolves an incident (ADR-0004). Then it schedules the next run.
+5. Worker writes a probe result and, in the same transaction, applies it to the monitor's alert rule: updates the consecutive-failure counters and opens or resolves an incident, queueing a notification for each enabled channel (ADR-0004). Then it schedules the next run.
 6. API serves current state and historical results.
 
 ## 5. Initial domain model

@@ -1,0 +1,236 @@
+package httptransport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/askii12/api-observatory/internal/domain"
+)
+
+const testChannelID = "7d0c6a7e-5b1f-4c8e-9a51-2f3c4d5e6f70"
+
+type mockChannelRepository struct {
+	channels map[string]domain.NotificationChannel
+	saved    *domain.NotificationChannel // last Create or Update argument
+	err      error
+}
+
+func (m *mockChannelRepository) Create(_ context.Context, channel *domain.NotificationChannel) error {
+	if m.err != nil {
+		return m.err
+	}
+	channel.ID = testChannelID
+	m.saved = channel
+	return nil
+}
+
+func (m *mockChannelRepository) List(context.Context) ([]domain.NotificationChannel, error) {
+	channels := make([]domain.NotificationChannel, 0, len(m.channels))
+	for _, channel := range m.channels {
+		channels = append(channels, channel)
+	}
+	return channels, m.err
+}
+
+func (m *mockChannelRepository) GetByID(_ context.Context, id string) (*domain.NotificationChannel, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	channel, ok := m.channels[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	return &channel, nil
+}
+
+func (m *mockChannelRepository) Update(_ context.Context, channel *domain.NotificationChannel) error {
+	if m.err != nil {
+		return m.err
+	}
+	if _, ok := m.channels[channel.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	m.saved = channel
+	return nil
+}
+
+func (m *mockChannelRepository) Delete(_ context.Context, id string) error {
+	if m.err != nil {
+		return m.err
+	}
+	if _, ok := m.channels[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(m.channels, id)
+	return nil
+}
+
+func newChannelServer(repo *mockChannelRepository) http.Handler {
+	handler := NewNotificationChannelHandler(repo)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/notification-channels", handler.List)
+	mux.HandleFunc("POST /api/v1/notification-channels", handler.Create)
+	mux.HandleFunc("GET /api/v1/notification-channels/{id}", handler.Get)
+	mux.HandleFunc("PUT /api/v1/notification-channels/{id}", handler.Update)
+	mux.HandleFunc("DELETE /api/v1/notification-channels/{id}", handler.Delete)
+	return mux
+}
+
+func serveChannel(server http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return rec
+}
+
+func existingChannels() map[string]domain.NotificationChannel {
+	return map[string]domain.NotificationChannel{testChannelID: {
+		ID: testChannelID, Name: "ops", Type: domain.ChannelTypeWebhook,
+		URL: "https://hooks.example.com/ops", Secret: "stored-secret-value", Enabled: true,
+	}}
+}
+
+func TestCreateChannel(t *testing.T) {
+	repo := &mockChannelRepository{}
+	rec := serveChannel(newChannelServer(repo), http.MethodPost, "/api/v1/notification-channels",
+		`{"name": " ops ", "url": "https://hooks.example.com/ops", "secret": "0123456789abcdef"}`)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201: %s", rec.Code, rec.Body)
+	}
+	if repo.saved.Name != "ops" || repo.saved.Type != domain.ChannelTypeWebhook || !repo.saved.Enabled || repo.saved.Secret != "0123456789abcdef" {
+		t.Errorf("saved = %+v, want trimmed name, webhook, enabled, the secret", repo.saved)
+	}
+	if strings.Contains(rec.Body.String(), "secret") || strings.Contains(rec.Body.String(), "0123456789abcdef") {
+		t.Errorf("response exposes the secret: %s", rec.Body)
+	}
+}
+
+func TestCreateChannelRejectsInvalidFields(t *testing.T) {
+	valid := map[string]any{"name": "ops", "url": "https://hooks.example.com", "secret": "0123456789abcdef"}
+
+	tests := map[string]func(map[string]any){
+		"no name":        func(b map[string]any) { b["name"] = "  " },
+		"long name":      func(b map[string]any) { b["name"] = strings.Repeat("n", 121) },
+		"bad url":        func(b map[string]any) { b["url"] = "ftp://hooks.example.com" },
+		"unknown type":   func(b map[string]any) { b["type"] = "email" },
+		"no secret":      func(b map[string]any) { delete(b, "secret") },
+		"short secret":   func(b map[string]any) { b["secret"] = "short" },
+		"long secret":    func(b map[string]any) { b["secret"] = strings.Repeat("s", 257) },
+		"unknown field":  func(b map[string]any) { b["routing"] = "all" },
+		"secret as null": func(b map[string]any) { b["secret"] = nil },
+	}
+
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			body := map[string]any{}
+			for k, v := range valid {
+				body[k] = v
+			}
+			mutate(body)
+			raw, _ := json.Marshal(body)
+
+			repo := &mockChannelRepository{}
+			rec := serveChannel(newChannelServer(repo), http.MethodPost, "/api/v1/notification-channels", string(raw))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want 400", rec.Code)
+			}
+			if repo.saved != nil {
+				t.Error("an invalid channel was saved")
+			}
+		})
+	}
+}
+
+func TestUpdateChannelSecretIsOptional(t *testing.T) {
+	repo := &mockChannelRepository{channels: existingChannels()}
+	rec := serveChannel(newChannelServer(repo), http.MethodPut, "/api/v1/notification-channels/"+testChannelID,
+		`{"name": "ops", "url": "https://hooks.example.com/v2", "enabled": false}`)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if repo.saved.Secret != "" || repo.saved.Enabled || repo.saved.URL != "https://hooks.example.com/v2" {
+		t.Errorf("saved = %+v, want empty secret (keep), disabled, new URL", repo.saved)
+	}
+}
+
+func TestChannelNotFoundAndInvalidID(t *testing.T) {
+	missing := "/api/v1/notification-channels/00000000-0000-0000-0000-000000000000"
+	update := `{"name": "ops", "url": "https://hooks.example.com", "enabled": true}`
+
+	tests := []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodGet, missing, "", http.StatusNotFound},
+		{http.MethodPut, missing, update, http.StatusNotFound},
+		{http.MethodDelete, missing, "", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/notification-channels/nope", "", http.StatusBadRequest},
+		{http.MethodPut, "/api/v1/notification-channels/nope", update, http.StatusBadRequest},
+		{http.MethodDelete, "/api/v1/notification-channels/nope", "", http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			rec := serveChannel(newChannelServer(&mockChannelRepository{channels: existingChannels()}), tt.method, tt.path, tt.body)
+			if rec.Code != tt.want {
+				t.Errorf("status = %d, want %d", rec.Code, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetListDeleteChannel(t *testing.T) {
+	repo := &mockChannelRepository{channels: existingChannels()}
+	server := newChannelServer(repo)
+
+	for _, path := range []string{"/api/v1/notification-channels", "/api/v1/notification-channels/" + testChannelID} {
+		rec := serveChannel(server, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status = %d", path, rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "stored-secret-value") {
+			t.Errorf("GET %s exposes the secret: %s", path, rec.Body)
+		}
+	}
+
+	if rec := serveChannel(server, http.MethodDelete, "/api/v1/notification-channels/"+testChannelID, ""); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE: status = %d, want 204", rec.Code)
+	}
+	if _, ok := repo.channels[testChannelID]; ok {
+		t.Error("channel was not deleted")
+	}
+}
+
+func TestChannelRepositoryErrors(t *testing.T) {
+	repo := &mockChannelRepository{channels: existingChannels(), err: errors.New("database unavailable")}
+	server := newChannelServer(repo)
+
+	for _, req := range [][3]string{
+		{http.MethodGet, "/api/v1/notification-channels", ""},
+		{http.MethodPost, "/api/v1/notification-channels", `{"name": "ops", "url": "https://hooks.example.com", "secret": "0123456789abcdef"}`},
+		{http.MethodGet, "/api/v1/notification-channels/" + testChannelID, ""},
+		{http.MethodDelete, "/api/v1/notification-channels/" + testChannelID, ""},
+	} {
+		if rec := serveChannel(server, req[0], req[1], req[2]); rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s %s: status = %d, want 500", req[0], req[1], rec.Code)
+		}
+	}
+}
+
+// PUT replaces the channel: leaving out enabled must not silently re-enable
+// a disabled one.
+func TestUpdateChannelRequiresEnabled(t *testing.T) {
+	repo := &mockChannelRepository{channels: existingChannels()}
+	rec := serveChannel(newChannelServer(repo), http.MethodPut, "/api/v1/notification-channels/"+testChannelID,
+		`{"name": "ops", "url": "https://hooks.example.com"}`)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}

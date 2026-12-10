@@ -84,6 +84,9 @@ type IncidentChange struct {
 	Transition IncidentTransition
 	// IncidentID is set when Transition is not IncidentUnchanged.
 	IncidentID string
+	// Notifications is how many outbox rows the change queued: one per
+	// enabled channel.
+	Notifications int
 }
 
 // ProbeRecorder saves a probe result and applies it to the monitor's alert

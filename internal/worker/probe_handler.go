@@ -77,6 +77,7 @@ func (h *ProbeHandler) Handle(
 			ctx,
 			"incident "+string(change.Transition),
 			"incident_id", change.IncidentID,
+			"notifications", change.Notifications,
 			"monitor_id", monitor.ID,
 			"monitor_name", monitor.Name,
 			traceIDAttr(ctx),

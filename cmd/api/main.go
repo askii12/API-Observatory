@@ -158,6 +158,7 @@ func newRouter(db *sql.DB) http.Handler {
 	probeResultRepo := postgres.NewProbeResultRepository(db)
 	analyticsRepo := postgres.NewAnalyticsRepository(db)
 	incidentRepo := postgres.NewIncidentRepository(db)
+	channelRepo := postgres.NewNotificationChannelRepository(db)
 
 	// Initialize handlers.
 	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
@@ -170,6 +171,7 @@ func newRouter(db *sql.DB) http.Handler {
 		analyticsRepo,
 	)
 	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo)
+	channelHandler := httptransport.NewNotificationChannelHandler(channelRepo)
 	healthHandler := httptransport.NewHealthHandler(db)
 
 	mux := http.NewServeMux()
@@ -197,6 +199,12 @@ func newRouter(db *sql.DB) http.Handler {
 		incidentHandler.ListByMonitor,
 	)
 	mux.HandleFunc("GET /api/v1/incidents", incidentHandler.List)
+
+	mux.HandleFunc("GET /api/v1/notification-channels", channelHandler.List)
+	mux.HandleFunc("POST /api/v1/notification-channels", channelHandler.Create)
+	mux.HandleFunc("GET /api/v1/notification-channels/{id}", channelHandler.Get)
+	mux.HandleFunc("PUT /api/v1/notification-channels/{id}", channelHandler.Update)
+	mux.HandleFunc("DELETE /api/v1/notification-channels/{id}", channelHandler.Delete)
 
 	return mux
 }

@@ -10,8 +10,8 @@ import (
 )
 
 // Record saves a probe result and applies it to the monitor's alert rule in
-// one transaction (ADR-0004): the result, the monitor's counters and any
-// incident change are committed together or not at all.
+// one transaction (ADR-0004): the result, the monitor's counters, any
+// incident change and its notifications are committed together or not at all.
 //
 // The monitor row is locked first, so results of one monitor are applied one
 // at a time even if two workers' leases overlapped. The partial unique index
@@ -111,6 +111,23 @@ func (r *ProbeResultRepository) Record(
 				return domain.IncidentChange{}, fmt.Errorf("update incident error: %w", err)
 			}
 		}
+	}
+
+	if transition != domain.IncidentUnchanged {
+		// The outbox (ADR-0004): committed with the incident change, so a
+		// crash cannot leave one without the other.
+		queued, err := tx.ExecContext(ctx, `
+			INSERT INTO notifications (incident_id, channel_id, event)
+			SELECT $1, id, $2 FROM notification_channels WHERE enabled
+		`, change.IncidentID, string(transition))
+		if err != nil {
+			return domain.IncidentChange{}, fmt.Errorf("queue notifications: %w", err)
+		}
+		count, err := queued.RowsAffected()
+		if err != nil {
+			return domain.IncidentChange{}, fmt.Errorf("queue notifications: %w", err)
+		}
+		change.Notifications = int(count)
 	}
 
 	if err = tx.Commit(); err != nil {

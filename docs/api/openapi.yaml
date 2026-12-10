@@ -31,6 +31,8 @@ tags:
     description: Probe results and the analytics computed from them.
   - name: Incidents
     description: Periods during which a monitor kept failing (see the alert fields of Monitor).
+  - name: Notifications
+    description: Channels that receive incident notifications.
   - name: Health
     description: Liveness and readiness checks for orchestrators.
 
@@ -318,6 +320,124 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/notification-channels:
+    get:
+      tags: [Notifications]
+      summary: List notification channels
+      description: All channels, newest first. Secrets are never returned.
+      operationId: listNotificationChannels
+      responses:
+        "200":
+          description: The channels.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NotificationChannel"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Notifications]
+      summary: Create a notification channel
+      description: |
+        Every enabled channel receives a notification when any monitor's
+        incident opens or resolves.
+      operationId: createNotificationChannel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateNotificationChannelRequest"
+      responses:
+        "201":
+          description: The created channel, without its secret.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationChannel"
+        "400":
+          $ref: "#/components/responses/InvalidChannelBody"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/notification-channels/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ChannelID"
+    get:
+      tags: [Notifications]
+      summary: Get a notification channel
+      operationId: getNotificationChannel
+      responses:
+        "200":
+          description: The channel, without its secret.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationChannel"
+        "400":
+          $ref: "#/components/responses/InvalidChannelID"
+        "404":
+          $ref: "#/components/responses/ChannelNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Notifications]
+      summary: Replace a notification channel
+      description: |
+        Replaces the channel's fields. `enabled` is required; an omitted
+        `secret` keeps the current one.
+      operationId: updateNotificationChannel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNotificationChannelRequest"
+      responses:
+        "200":
+          description: The updated channel, without its secret.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationChannel"
+        "400":
+          $ref: "#/components/responses/InvalidChannelBody"
+        "404":
+          $ref: "#/components/responses/ChannelNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Notifications]
+      summary: Delete a notification channel
+      description: Deletes the channel and its notifications, delivered or not.
+      operationId: deleteNotificationChannel
+      responses:
+        "204":
+          description: Deleted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/InvalidChannelID"
+        "404":
+          $ref: "#/components/responses/ChannelNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/monitors/{id}/analytics:
     parameters:
       - $ref: "#/components/parameters/MonitorID"
@@ -414,6 +534,13 @@ components:
         type: integer
         minimum: 0
         default: 0
+    ChannelID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     IncidentStatus:
       name: status
       in: query
@@ -437,6 +564,35 @@ components:
         `invalid monitor ID`, `status must be open or resolved`,
         `limit must be between 1 and 100` or
         `offset must be a non-negative integer`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidChannelID:
+      description: "`invalid notification channel ID`: not a UUID."
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidChannelBody:
+      description: |
+        `invalid notification channel ID`, `invalid JSON body` or
+        `invalid notification channel fields`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ChannelNotFound:
+      description: "`notification channel not found`."
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestID"
@@ -701,6 +857,93 @@ components:
           type: integer
         offset:
           type: integer
+
+    NotificationChannel:
+      type: object
+      required: [id, name, type, url, enabled, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          $ref: "#/components/schemas/ChannelName"
+        type:
+          $ref: "#/components/schemas/ChannelType"
+        url:
+          type: string
+          format: uri
+          description: Where webhook requests are sent.
+        enabled:
+          type: boolean
+          description: Disabled channels receive no notifications.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateNotificationChannelRequest:
+      type: object
+      additionalProperties: false
+      required: [name, url, secret]
+      properties:
+        name:
+          $ref: "#/components/schemas/ChannelName"
+        type:
+          $ref: "#/components/schemas/ChannelType"
+        url:
+          $ref: "#/components/schemas/ChannelURL"
+        secret:
+          $ref: "#/components/schemas/ChannelSecret"
+        enabled:
+          type: boolean
+          default: true
+
+    UpdateNotificationChannelRequest:
+      type: object
+      additionalProperties: false
+      required: [name, url, enabled]
+      properties:
+        name:
+          $ref: "#/components/schemas/ChannelName"
+        type:
+          $ref: "#/components/schemas/ChannelType"
+        url:
+          $ref: "#/components/schemas/ChannelURL"
+        secret:
+          $ref: "#/components/schemas/ChannelSecret"
+        enabled:
+          type: boolean
+
+    ChannelName:
+      type: string
+      minLength: 1
+      maxLength: 120
+      description: Surrounding whitespace is trimmed.
+
+    ChannelURL:
+      type: string
+      format: uri
+      description: |
+        An absolute `http` or `https` URL. Like monitor URLs it is accepted
+        even if it points to a private address, but delivery only connects to
+        public addresses, so such a channel never receives anything.
+      examples: [https://hooks.example.com/observatory]
+
+    ChannelType:
+      type: string
+      enum: [webhook]
+      default: webhook
+
+    ChannelSecret:
+      type: string
+      minLength: 16
+      maxLength: 256
+      writeOnly: true
+      description: |
+        Key for the HMAC-SHA256 signature of webhook requests. Write-only:
+        never returned.
 
     ProbeResultPage:
       type: object
