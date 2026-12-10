@@ -45,6 +45,9 @@ type API struct {
 	// MetricsAddr is the listen address of the metrics server (/metrics,
 	// /healthz), kept off the public API port.
 	MetricsAddr string
+	// PprofEnabled serves net/http/pprof on the metrics server. Off by
+	// default: profiles expose internals and a CPU profile costs CPU.
+	PprofEnabled bool
 
 	Tracing Tracing
 }
@@ -72,6 +75,8 @@ type Worker struct {
 	// MetricsAddr is the listen address of the metrics server (/metrics,
 	// /healthz). It must differ from other processes on the same host.
 	MetricsAddr string
+	// PprofEnabled serves net/http/pprof on the metrics server; see API.
+	PprofEnabled bool
 
 	Tracing Tracing
 }
@@ -92,8 +97,9 @@ func LoadAPI(getenv func(string) string) (API, error) {
 			IdleTimeout:       l.duration("HTTP_IDLE_TIMEOUT", 60*time.Second),
 			ShutdownTimeout:   l.duration("HTTP_SHUTDOWN_TIMEOUT", 15*time.Second),
 		},
-		MetricsAddr: l.address("METRICS_ADDR", ":9101"),
-		Tracing:     l.tracing(),
+		MetricsAddr:  l.address("METRICS_ADDR", ":9101"),
+		PprofEnabled: l.bool("PPROF_ENABLED", false),
+		Tracing:      l.tracing(),
 	}
 
 	if err := l.err(); err != nil {
@@ -126,8 +132,9 @@ func LoadWorker(
 			LeaseDuration:   l.duration("WORKER_LEASE_DURATION", defaults.LeaseDuration),
 			ShutdownTimeout: l.duration("WORKER_SHUTDOWN_TIMEOUT", defaults.ShutdownTimeout),
 		},
-		MetricsAddr: l.address("METRICS_ADDR", ":9102"),
-		Tracing:     l.tracing(),
+		MetricsAddr:  l.address("METRICS_ADDR", ":9102"),
+		PprofEnabled: l.bool("PPROF_ENABLED", false),
+		Tracing:      l.tracing(),
 	}
 
 	// Invalid variables fall back to their defaults, so Validate can run in
@@ -243,6 +250,21 @@ func (l *loader) positiveInt(key string, fallback int) int {
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed <= 0 {
 		l.fail(key, "must be a positive integer, got %q", value)
+		return fallback
+	}
+
+	return parsed
+}
+
+func (l *loader) bool(key string, fallback bool) bool {
+	value := l.getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		l.fail(key, "must be true or false, got %q", value)
 		return fallback
 	}
 

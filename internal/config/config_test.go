@@ -311,3 +311,42 @@ func TestLoadTracingConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadPprofEnabled(t *testing.T) {
+	tests := []struct {
+		value   string
+		want    bool
+		wantErr bool
+	}{
+		{value: "", want: false},
+		{value: "true", want: true},
+		{value: "1", want: true},
+		{value: "false", want: false},
+		{value: "yes", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			vars := map[string]string{"DATABASE_URL": testDSN, "PPROF_ENABLED": tt.value}
+
+			api, apiErr := LoadAPI(env(vars))
+			wrk, wrkErr := LoadWorker(env(vars), "host-42")
+
+			if tt.wantErr {
+				if apiErr == nil || wrkErr == nil {
+					t.Fatalf("errors = %v, %v; want both to reject %q", apiErr, wrkErr, tt.value)
+				}
+				if !strings.Contains(apiErr.Error(), "PPROF_ENABLED") {
+					t.Errorf("error = %v, want it to name PPROF_ENABLED", apiErr)
+				}
+				return
+			}
+			if apiErr != nil || wrkErr != nil {
+				t.Fatalf("errors = %v, %v", apiErr, wrkErr)
+			}
+			if api.PprofEnabled != tt.want || wrk.PprofEnabled != tt.want {
+				t.Errorf("PprofEnabled = %v (API), %v (worker), want %v", api.PprofEnabled, wrk.PprofEnabled, tt.want)
+			}
+		})
+	}
+}

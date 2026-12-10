@@ -13,7 +13,7 @@ import (
 
 const shutdownTimeout = 5 * time.Second
 
-// Start listens on addr and serves /metrics and /healthz (see NewServer) in
+// Start listens on addr and serves /metrics, /healthz and optionally pprof (see NewServer) in
 // the background.
 //
 // Listening happens before Start returns, so a busy port fails the process
@@ -25,6 +25,7 @@ func Start(
 	addr string,
 	gatherer prometheus.Gatherer,
 	health http.Handler,
+	enablePprof bool,
 	logger *slog.Logger,
 ) (stop func(), err error) {
 	listener, err := net.Listen("tcp", addr)
@@ -32,7 +33,7 @@ func Start(
 		return nil, err
 	}
 
-	server := NewServer(addr, gatherer, health)
+	server := NewServer(addr, gatherer, health, enablePprof)
 	server.ErrorLog = slog.NewLogLogger(logger.Handler(), slog.LevelWarn)
 
 	serveDone := make(chan struct{})

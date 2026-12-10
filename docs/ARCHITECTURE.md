@@ -146,6 +146,16 @@ Scrape configuration for the Compose stack: `deploy/prometheus/prometheus.yml` (
 
 The worker `/healthz` returns `503` when the poll loop has not completed a poll within `WORKER_POLL_INTERVAL + WORKER_LEASE_DURATION` (65 s by default), for example because a database call hangs. Failed polls count as progress: a worker retrying while PostgreSQL is down is alive, and restarting it would not help.
 
+### Profiling
+
+With `PPROF_ENABLED=true`, the metrics server of the API or the worker also serves `net/http/pprof` under `/debug/pprof/`, on the internal metrics port and never on the public API port. It is off by default: profiles expose internals (command line, symbols, heap contents) and a CPU profile costs CPU while it runs. With pprof on, the metrics server's write timeout is 65 s instead of 10 s, since pprof refuses a CPU profile or trace longer than the timeout; profiles up to 60 s work.
+
+```powershell
+go tool pprof -http=:8000 "http://localhost:9101/debug/pprof/profile?seconds=20"
+```
+
+Load testing (`scripts/loadtest`) and the measured baseline: `docs/PERFORMANCE.md`.
+
 ### Process lifecycle
 
 API (`cmd/api`):

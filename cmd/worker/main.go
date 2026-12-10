@@ -99,7 +99,7 @@ func run() error {
 		return fmt.Errorf("create worker: %w", err)
 	}
 
-	stopMetrics, err := metrics.Start(cfg.MetricsAddr, registry, healthHandler(monitorWorker), logger)
+	stopMetrics, err := metrics.Start(cfg.MetricsAddr, registry, healthHandler(monitorWorker), cfg.PprofEnabled, logger)
 	if err != nil {
 		return fmt.Errorf("start metrics server: %w", err)
 	}
@@ -130,6 +130,7 @@ func run() error {
 		"shutdown_timeout", cfg.Worker.ShutdownTimeout,
 		"metrics_addr", cfg.MetricsAddr,
 		"tracing", cfg.Tracing.Enabled,
+		"pprof", cfg.PprofEnabled,
 		"log_level", cfg.Log.Level.String(),
 	)
 

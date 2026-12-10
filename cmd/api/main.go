@@ -124,6 +124,7 @@ func run() error {
 		cfg.MetricsAddr,
 		registry,
 		http.HandlerFunc(httptransport.NewHealthHandler(db).Live),
+		cfg.PprofEnabled,
 		logger,
 	)
 	if err != nil {
@@ -139,6 +140,7 @@ func run() error {
 		"addr", listener.Addr().String(),
 		"metrics_addr", cfg.MetricsAddr,
 		"tracing", cfg.Tracing.Enabled,
+		"pprof", cfg.PprofEnabled,
 		"log_level", cfg.Log.Level.String(),
 	)
 

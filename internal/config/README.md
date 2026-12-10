@@ -29,6 +29,7 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | `HTTP_IDLE_TIMEOUT` | `60s` | Keep-alive idle connection lifetime |
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | Time in-flight requests may run after SIGINT/SIGTERM |
 | `METRICS_ADDR` | `:9101` | Listen address of the metrics server (`/metrics`, `/healthz`), separate from the public API |
+| `PPROF_ENABLED` | `false` | Serve `net/http/pprof` under `/debug/pprof/` on the metrics server; see `docs/ARCHITECTURE.md`, "Profiling" |
 
 ## Worker (`cmd/worker`)
 
@@ -41,6 +42,7 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | `WORKER_LEASE_DURATION` | `60s` | Lease length; at least `40s`: the longest probe (monitor timeout up to 30s) plus 10s to save the result. A shorter lease could expire mid-probe and let another worker probe the monitor again |
 | `WORKER_SHUTDOWN_TIMEOUT` | `30s` | Time in-flight probes may run after SIGINT/SIGTERM |
 | `METRICS_ADDR` | `:9102` | Listen address of the metrics server (`/metrics`, `/healthz`). Two workers on one host need different addresses |
+| `PPROF_ENABLED` | `false` | Same as for the API |
 
 `WORKER_CONCURRENCY` should stay below the database pool size (currently 10 connections), since each probe writes its result.
 

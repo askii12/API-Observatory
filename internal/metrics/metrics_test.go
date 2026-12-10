@@ -1,12 +1,14 @@
 package metrics
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -26,7 +28,7 @@ func TestServerExposesRegistryAndHealth(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
 
-	server := httptest.NewServer(NewServer(":0", registry, health).Handler)
+	server := httptest.NewServer(NewServer(":0", registry, health, false).Handler)
 	defer server.Close()
 
 	resp, err := http.Get(server.URL + "/metrics")
@@ -63,7 +65,7 @@ func TestServerExposesRegistryAndHealth(t *testing.T) {
 func TestStartServesUntilStopped(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 
-	stop, err := Start("127.0.0.1:0", NewRegistry(), ok, slog.New(slog.DiscardHandler))
+	stop, err := Start("127.0.0.1:0", NewRegistry(), ok, false, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
@@ -77,7 +79,43 @@ func TestStartFailsOnBusyPort(t *testing.T) {
 	addr := busy.Listener.Addr().String()
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 
-	if _, err := Start(addr, NewRegistry(), ok, slog.New(slog.DiscardHandler)); err == nil {
+	if _, err := Start(addr, NewRegistry(), ok, false, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatalf("Start(%s) error = nil, want address in use", addr)
+	}
+}
+
+func TestNewServerServesPprofOnlyWhenEnabled(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%v", enabled), func(t *testing.T) {
+			srv := NewServer(":0", NewRegistry(), ok, enabled)
+			server := httptest.NewServer(srv.Handler)
+			defer server.Close()
+
+			for _, path := range []string{"/debug/pprof/", "/debug/pprof/heap", "/debug/pprof/cmdline"} {
+				resp, err := http.Get(server.URL + path)
+				if err != nil {
+					t.Fatalf("GET %s: %v", path, err)
+				}
+				resp.Body.Close()
+
+				want := http.StatusNotFound
+				if enabled {
+					want = http.StatusOK
+				}
+				if resp.StatusCode != want {
+					t.Errorf("GET %s = %d, want %d", path, resp.StatusCode, want)
+				}
+			}
+
+			// A 30 s CPU profile (pprof's default) must fit the write timeout.
+			if enabled && srv.WriteTimeout <= 60*time.Second {
+				t.Errorf("WriteTimeout = %v, want more than 60s with pprof", srv.WriteTimeout)
+			}
+			if !enabled && srv.WriteTimeout != 10*time.Second {
+				t.Errorf("WriteTimeout = %v, want 10s without pprof", srv.WriteTimeout)
+			}
+		})
 	}
 }
