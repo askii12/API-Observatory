@@ -279,3 +279,52 @@ func TestOutboxConcurrentClaims(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertingState(t *testing.T) {
+	db, monitorRepo := setupIntegrationDB(t)
+	channels := NewNotificationChannelRepository(db)
+	ctx := context.Background()
+
+	state, err := AlertingState(ctx, db)
+	if err != nil {
+		t.Fatalf("AlertingState() error = %v", err)
+	}
+	if state != (domain.AlertingState{}) {
+		t.Errorf("empty database: state = %+v, want zero", state)
+	}
+
+	createTestChannel(t, channels, "ops", true)
+	createTestChannel(t, channels, "dev", true)
+	first := openIncidentWithNotifications(t, db, monitorRepo)
+	openIncidentWithNotifications(t, db, monitorRepo)
+
+	// One notification overdue by 2 minutes, one waiting for a future retry,
+	// one sent: neither of the last two is overdue.
+	if _, err := db.Exec(`
+		WITH ranked AS (
+			SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS n FROM notifications WHERE incident_id = $1
+		)
+		UPDATE notifications AS t
+		SET next_attempt_at = CASE WHEN r.n = 1 THEN NOW() - INTERVAL '2 minutes' ELSE NOW() + INTERVAL '1 hour' END
+		FROM ranked AS r WHERE t.id = r.id
+	`, first.IncidentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		UPDATE notifications SET status = 'sent', next_attempt_at = NOW() - INTERVAL '1 day'
+		WHERE id = (SELECT id FROM notifications WHERE incident_id <> $1 ORDER BY id LIMIT 1)
+	`, first.IncidentID); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err = AlertingState(ctx, db)
+	if err != nil {
+		t.Fatalf("AlertingState() error = %v", err)
+	}
+	if state.OpenIncidents != 2 || state.PendingNotifications != 3 {
+		t.Errorf("state = %+v, want 2 open incidents and 3 pending notifications", state)
+	}
+	if state.OverdueAge < 119*time.Second || state.OverdueAge > 130*time.Second {
+		t.Errorf("overdue = %v, want about 2 minutes", state.OverdueAge)
+	}
+}

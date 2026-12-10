@@ -68,6 +68,7 @@ func TestNotificationDeliveredEndToEnd(t *testing.T) {
 		"worker-e2e",
 		20*time.Millisecond,
 		slog.New(slog.DiscardHandler),
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)

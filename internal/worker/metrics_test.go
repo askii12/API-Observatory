@@ -10,6 +10,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -228,5 +229,59 @@ func assertMetric(t *testing.T, name string, got, want float64) {
 	t.Helper()
 	if got != want {
 		t.Errorf("%s = %v, want %v", name, got, want)
+	}
+}
+
+func TestProbeHandlerCountsIncidentsAndAnnotatesSpan(t *testing.T) {
+	for _, transition := range []domain.IncidentTransition{domain.IncidentOpened, domain.IncidentResolved, domain.IncidentUnchanged} {
+		t.Run(string(transition)+"_", func(t *testing.T) {
+			metrics := NewMetrics(nil)
+			recorder, tracer := newSpanRecorder(t)
+			results := &fakeProbeResultRepository{
+				createFn: func(context.Context, domain.ProbeResult) error { return nil },
+				change:   domain.IncidentChange{Transition: transition, IncidentID: "incident-1", Notifications: 2},
+			}
+			engine := &fakeProbeEngine{checkFn: func(context.Context, domain.Monitor) domain.ProbeResult {
+				return domain.ProbeResult{Status: domain.ProbeStatusFailure}
+			}}
+			handler, err := NewProbeHandler(engine, results, metrics)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, span := tracer.Start(context.Background(), "process monitor")
+			if err := handler.Handle(ctx, domain.Monitor{ID: "monitor-1"}); err != nil {
+				t.Fatal(err)
+			}
+			span.End()
+
+			for _, counted := range []domain.IncidentTransition{domain.IncidentOpened, domain.IncidentResolved} {
+				want := 0.0
+				if counted == transition {
+					want = 1
+				}
+				assertMetric(t, "incidents "+string(counted), testutil.ToFloat64(metrics.incidents.WithLabelValues(string(counted))), want)
+			}
+
+			var parent sdktrace.ReadOnlySpan
+			for _, s := range recorder.Ended() {
+				if s.Name() == "process monitor" {
+					parent = s
+				}
+			}
+			value, ok := spanAttribute(parent, "incident.transition")
+			if transition == domain.IncidentUnchanged {
+				if ok {
+					t.Errorf("incident.transition = %v on an unchanged result", value)
+				}
+				return
+			}
+			if !ok || value.AsString() != string(transition) {
+				t.Errorf("incident.transition = %v, want %s", value, transition)
+			}
+			if id, _ := spanAttribute(parent, "incident.id"); id.AsString() != "incident-1" {
+				t.Errorf("incident.id = %v", id)
+			}
+		})
 	}
 }

@@ -121,6 +121,8 @@ OpenTelemetry tracing, exported over OTLP/HTTP. It is off unless `OTEL_EXPORTER_
 
 - API: one server span per request (`Trace` middleware), named after the route pattern (`GET /api/v1/monitors/{id}`), with method, path, `http.route` and status code. Only `5xx` marks a span as failed. A W3C `traceparent` header from the caller is continued.
 - Worker: one trace per processed monitor (`process monitor`, a new root even though monitors are claimed in batches), with `monitor.id` and `worker.id`. Child spans: `probe` (`probe.status`, latency, response status code) and the queries saving the result and settling the lease. A failed probe (endpoint down) is a result, not a span error; a lost lease is not an error either. The probe request carries no trace headers: monitored endpoints are third-party, and the probe must send exactly the request the monitor describes. The monitor URL is never recorded, since its query string may hold credentials.
+  When a result opens or resolves an incident, `process monitor` also carries `incident.transition`, `incident.id` and `incident.notifications`.
+- Notifier: one trace per delivery attempt (`deliver notification`, a new root), with `notification.id`, `notification.event`, `notification.attempt`, `notification.outcome` (`sent`, `retry`, `failed`), `incident.id` and `channel.id`. Child spans: `send webhook` (client, with the receiver's status code) and the query recording the outcome. Only a notification given up, or an outcome that could not be recorded, marks the trace as failed; a lost lease does not. Webhook requests carry no trace headers, and the channel URL and secret are never recorded.
 - Database: a client span per query (pgx `QueryTracer`, `internal/storage/postgres`), named after the SQL command (`SELECT`, `UPDATE`), with the parameterized SQL text; argument values are never recorded. Only queries inside an existing trace get a span, so the worker's claim polls and migrations do not create one-span traces.
 - Logs: API request and handler logs, and worker failure logs, carry `trace_id`, so a trace can be found from a log line and back.
 - Spans are flushed at shutdown with a 5 s deadline; an unreachable collector is logged as a warning and never stops the process.
@@ -152,6 +154,17 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_worker_last_poll_timestamp_seconds` | gauge | When the poll loop last completed a poll |
 | `observatory_worker_probes_total{result}` | counter | Probes by `success` or `failure` of the endpoint |
 | `observatory_worker_probe_duration_seconds` | histogram | Probe duration including DNS, up to 30 s |
+| `observatory_worker_incidents_total{transition}` | counter | Incidents `opened` or `resolved` by probe results |
+| `observatory_notifier_deliveries_total{outcome}` | counter | Recorded delivery attempts: `sent`, `retry` (failed, retried later) or `failed` (given up) |
+| `observatory_notifier_record_failures_total{reason}` | counter | Attempts whose outcome was not recorded: `lease_lost` (another worker took over and counts it) or `error` |
+| `observatory_notifier_claim_errors_total` | counter | Failed claims of due notifications |
+| `observatory_notifier_delivery_duration_seconds` | histogram | Webhook request duration, up to the 10 s timeout |
+| `observatory_incidents_open` | gauge | Open incidents, all monitors |
+| `observatory_notifications_pending` | gauge | Notifications not yet sent or given up, including those waiting for a retry |
+| `observatory_notifications_overdue_seconds` | gauge | How long the most overdue pending notification has been due; grows when delivery stalls |
+| `observatory_alerting_state_errors_total` | counter | Scrapes in which the three gauges above could not be read |
+
+The last four are read from PostgreSQL at scrape time (2 s timeout). Every worker reports the same global values, so aggregate them with `max()`, not `sum()`. If the query fails the gauges are missing from that scrape, rather than failing the whole scrape; alert on `absent()` or on the error counter.
 
 Plus the standard Go runtime (`go_*`) and process (`process_*`) metrics.
 

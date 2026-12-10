@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/askii12/api-observatory/internal/domain"
 )
 
@@ -74,13 +77,20 @@ func (f fakeSender) Send(ctx context.Context, d domain.NotificationDelivery) err
 
 func newTestNotifier(t *testing.T, outbox *fakeOutbox, send func(context.Context, domain.NotificationDelivery) error) (*Notifier, *bytes.Buffer) {
 	t.Helper()
+	n, logs, _ := newMeasuredNotifier(t, outbox, send)
+	return n, logs
+}
+
+func newMeasuredNotifier(t *testing.T, outbox *fakeOutbox, send func(context.Context, domain.NotificationDelivery) error) (*Notifier, *bytes.Buffer, *Metrics) {
+	t.Helper()
+	metrics := NewMetrics(nil)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	n, err := NewNotifier(outbox, fakeSender{send}, "worker-1", time.Hour, logger)
+	n, err := NewNotifier(outbox, fakeSender{send}, "worker-1", time.Hour, logger, metrics)
 	if err != nil {
 		t.Fatalf("NewNotifier() error = %v", err)
 	}
-	return n, &logs
+	return n, &logs, metrics
 }
 
 func TestNotifierOutcomes(t *testing.T) {
@@ -254,14 +264,101 @@ func TestNewNotifierValidates(t *testing.T) {
 	outbox, sender := &fakeOutbox{}, fakeSender{}
 
 	for name, build := range map[string]func() (*Notifier, error){
-		"nil outbox":    func() (*Notifier, error) { return NewNotifier(nil, sender, "w", time.Second, logger) },
-		"nil sender":    func() (*Notifier, error) { return NewNotifier(outbox, nil, "w", time.Second, logger) },
-		"no worker ID":  func() (*Notifier, error) { return NewNotifier(outbox, sender, "", time.Second, logger) },
-		"zero interval": func() (*Notifier, error) { return NewNotifier(outbox, sender, "w", 0, logger) },
-		"nil logger":    func() (*Notifier, error) { return NewNotifier(outbox, sender, "w", time.Second, nil) },
+		"nil outbox":    func() (*Notifier, error) { return NewNotifier(nil, sender, "w", time.Second, logger, nil) },
+		"nil sender":    func() (*Notifier, error) { return NewNotifier(outbox, nil, "w", time.Second, logger, nil) },
+		"no worker ID":  func() (*Notifier, error) { return NewNotifier(outbox, sender, "", time.Second, logger, nil) },
+		"zero interval": func() (*Notifier, error) { return NewNotifier(outbox, sender, "w", 0, logger, nil) },
+		"nil logger":    func() (*Notifier, error) { return NewNotifier(outbox, sender, "w", time.Second, nil, nil) },
 	} {
 		if _, err := build(); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
+}
+
+func TestNotifierMetrics(t *testing.T) {
+	outbox := &fakeOutbox{batches: [][]domain.NotificationDelivery{{
+		{ID: "sent"},
+		{ID: "retry"},
+		{ID: "failed"},
+	}}}
+	n, _, metrics := newMeasuredNotifier(t, outbox, func(_ context.Context, d domain.NotificationDelivery) error {
+		switch d.ID {
+		case "retry":
+			return &Error{StatusCode: 503, msg: "503"}
+		case "failed":
+			return &Error{StatusCode: 404, msg: "404"}
+		}
+		return nil
+	})
+
+	if _, err := n.processBatch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	for outcome, want := range map[string]float64{outcomeSent: 1, outcomeRetry: 1, outcomeFailed: 1} {
+		if got := testutil.ToFloat64(metrics.deliveries.WithLabelValues(outcome)); got != want {
+			t.Errorf("deliveries{%s} = %v, want %v", outcome, got, want)
+		}
+	}
+	if got := testutil.CollectAndCount(metrics.duration); got != 1 {
+		t.Errorf("duration series = %d", got)
+	}
+	if count := histogramCount(t, metrics); count != 3 {
+		t.Errorf("duration observations = %d, want 3", count)
+	}
+}
+
+// A lost lease is not counted as an outcome: the worker that reclaimed the
+// notification counts it.
+func TestNotifierMetricsLeaseLostAndClaimErrors(t *testing.T) {
+	outbox := &fakeOutbox{batches: [][]domain.NotificationDelivery{{{ID: "n-1"}}}, settle: domain.ErrLeaseLost}
+	n, _, metrics := newMeasuredNotifier(t, outbox, func(context.Context, domain.NotificationDelivery) error { return nil })
+
+	if _, err := n.processBatch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.ToFloat64(metrics.deliveries.WithLabelValues(outcomeSent)); got != 0 {
+		t.Errorf("deliveries{sent} = %v, want 0", got)
+	}
+	if got := testutil.ToFloat64(metrics.recordFailures.WithLabelValues(recordLeaseLost)); got != 1 {
+		t.Errorf("record_failures{lease_lost} = %v, want 1", got)
+	}
+
+	// A claim error is counted, and Run keeps going.
+	failing := &failingOutbox{}
+	n, _, metrics = newMeasuredNotifier(t, &fakeOutbox{}, nil)
+	n.outbox = failing
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { n.Run(ctx); close(done) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for testutil.ToFloat64(metrics.claimErrors) != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if got := testutil.ToFloat64(metrics.claimErrors); got != 1 {
+		t.Errorf("claim_errors = %v, want 1", got)
+	}
+}
+
+type failingOutbox struct {
+	fakeOutbox
+}
+
+func (f *failingOutbox) ClaimDue(context.Context, string, int, time.Duration) ([]domain.NotificationDelivery, error) {
+	return nil, errors.New("database unavailable")
+}
+
+func histogramCount(t *testing.T, metrics *Metrics) uint64 {
+	t.Helper()
+	registry := prometheus.NewPedanticRegistry()
+	registry.MustRegister(metrics.duration)
+	families, err := registry.Gather()
+	if err != nil || len(families) != 1 {
+		t.Fatalf("gather = %d families, %v", len(families), err)
+	}
+	return families[0].GetMetric()[0].GetHistogram().GetSampleCount()
 }

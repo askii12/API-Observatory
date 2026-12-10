@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/askii12/api-observatory/internal/config"
+	"github.com/askii12/api-observatory/internal/domain"
 	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/metrics"
 	"github.com/askii12/api-observatory/internal/notify"
@@ -76,6 +77,8 @@ func run() error {
 	monitorRepo := postgres.NewMonitorRepository(db)
 	resultRepo := postgres.NewProbeResultRepository(db)
 
+	registry := metrics.NewRegistry()
+
 	probeEngine := probe.NewHTTPProbe(nil)
 
 	// Webhook delivery reuses the probe's SSRF protection (ADR-0004).
@@ -85,13 +88,17 @@ func run() error {
 		cfg.Worker.WorkerID,
 		cfg.Worker.PollInterval,
 		logger,
+		notify.NewMetrics(registry),
 	)
 	if err != nil {
 		return fmt.Errorf("create notifier: %w", err)
 	}
 
-	registry := metrics.NewRegistry()
 	workerMetrics := worker.NewMetrics(registry)
+	registry.MustRegister(notify.NewStateCollector(
+		func(ctx context.Context) (domain.AlertingState, error) { return postgres.AlertingState(ctx, db) },
+		logger,
+	))
 
 	handler, err := worker.NewProbeHandler(
 		probeEngine,

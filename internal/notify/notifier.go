@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/askii12/api-observatory/internal/domain"
 )
 
@@ -38,6 +40,8 @@ type Notifier struct {
 	workerID     string
 	pollInterval time.Duration
 	logger       *slog.Logger
+	metrics      *Metrics
+	tracer       trace.Tracer
 }
 
 func NewNotifier(
@@ -46,6 +50,7 @@ func NewNotifier(
 	workerID string,
 	pollInterval time.Duration,
 	logger *slog.Logger,
+	metrics *Metrics,
 ) (*Notifier, error) {
 	switch {
 	case outbox == nil:
@@ -60,12 +65,19 @@ func NewNotifier(
 		return nil, errors.New("logger must not be nil")
 	}
 
+	// Nil metrics fall back to collectors that are not exported.
+	if metrics == nil {
+		metrics = NewMetrics(nil)
+	}
+
 	return &Notifier{
 		outbox:       outbox,
 		sender:       sender,
 		workerID:     workerID,
 		pollInterval: pollInterval,
 		logger:       logger,
+		metrics:      metrics,
+		tracer:       defaultTracer(),
 	}, nil
 }
 
@@ -80,6 +92,7 @@ func (n *Notifier) Run(ctx context.Context) {
 	for {
 		claimed, err := n.processBatch(ctx)
 		if err != nil && ctx.Err() == nil {
+			n.metrics.claimErrors.Inc()
 			n.logger.ErrorContext(ctx, "claim due notifications failed", "error", err)
 		}
 
@@ -105,14 +118,16 @@ func (n *Notifier) processBatch(ctx context.Context) (int, error) {
 	deliverCtx := context.WithoutCancel(ctx)
 	var wg sync.WaitGroup
 	for _, d := range deliveries {
-		wg.Go(func() { n.deliver(deliverCtx, d) })
+		wg.Go(func() { n.traceDelivery(deliverCtx, d) })
 	}
 	wg.Wait()
 
 	return len(deliveries), nil
 }
 
-func (n *Notifier) deliver(ctx context.Context, d domain.NotificationDelivery) {
+// deliver sends d, records the outcome and returns it with the error that
+// kept it from being recorded, if any.
+func (n *Notifier) deliver(ctx context.Context, d domain.NotificationDelivery) (string, error) {
 	attempt := d.Attempts + 1
 	logger := n.logger.With(
 		"notification_id", d.ID,
@@ -122,11 +137,17 @@ func (n *Notifier) deliver(ctx context.Context, d domain.NotificationDelivery) {
 		"attempt", attempt,
 	)
 
-	sendErr := n.sender.Send(ctx, d)
+	started := time.Now()
+	sendErr := n.traceSend(ctx, d)
+	n.metrics.duration.Observe(time.Since(started).Seconds())
 
-	var settleErr error
+	var (
+		outcome   string
+		settleErr error
+	)
 	switch {
 	case sendErr == nil:
+		outcome = outcomeSent
 		settleErr = n.outbox.MarkSent(ctx, d.ID, n.workerID)
 		if settleErr == nil {
 			logger.InfoContext(ctx, "notification sent")
@@ -145,11 +166,13 @@ func (n *Notifier) deliver(ctx context.Context, d domain.NotificationDelivery) {
 
 		delay, retry := domain.NotificationRetryDelay(attempt)
 		if permanent || !retry {
+			outcome = outcomeFailed
 			settleErr = n.outbox.MarkFailed(ctx, d.ID, n.workerID, message)
 			if settleErr == nil {
 				logger.WarnContext(ctx, "notification failed, giving up", "permanent", permanent)
 			}
 		} else {
+			outcome = outcomeRetry
 			settleErr = n.outbox.MarkRetry(ctx, d.ID, n.workerID, delay, message)
 			if settleErr == nil {
 				logger.InfoContext(ctx, "notification delivery failed, will retry", "retry_in", delay)
@@ -157,13 +180,21 @@ func (n *Notifier) deliver(ctx context.Context, d domain.NotificationDelivery) {
 		}
 	}
 
+	// Counted once recorded: with the lease lost, another worker delivers it
+	// and counts it there.
 	switch {
 	case errors.Is(settleErr, domain.ErrLeaseLost):
+		n.metrics.recordFailures.WithLabelValues(recordLeaseLost).Inc()
 		// Another worker reclaimed it: it will be delivered (again) there.
 		logger.WarnContext(ctx, "notification lease lost before recording the outcome", "delivered", sendErr == nil)
 	case settleErr != nil:
+		n.metrics.recordFailures.WithLabelValues(recordError).Inc()
 		logger.ErrorContext(ctx, "record notification outcome failed", "record_error", settleErr, "delivered", sendErr == nil)
+	default:
+		n.metrics.deliveries.WithLabelValues(outcome).Inc()
 	}
+
+	return outcome, settleErr
 }
 
 func truncate(s string, maxBytes int) string {

@@ -18,6 +18,7 @@ type Metrics struct {
 	lastPoll      prometheus.Gauge
 	probes        *prometheus.CounterVec
 	probeDuration prometheus.Histogram
+	incidents     *prometheus.CounterVec
 }
 
 // Reasons for observatory_worker_monitor_failures_total.
@@ -82,6 +83,12 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Help:      "Duration of probes, including DNS resolution; bounded by the monitor timeout (at most 30s).",
 			Buckets:   []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30},
 		}),
+		incidents: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "incidents_total",
+			Help:      "Incident changes caused by probe results: opened or resolved.",
+		}, []string{"transition"}),
 	}
 
 	// Create every labelled series up front, so they are exported as 0
@@ -91,6 +98,9 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	}
 	for _, status := range []domain.ProbeStatus{domain.ProbeStatusSuccess, domain.ProbeStatusFailure} {
 		m.probes.WithLabelValues(string(status))
+	}
+	for _, transition := range []domain.IncidentTransition{domain.IncidentOpened, domain.IncidentResolved} {
+		m.incidents.WithLabelValues(string(transition))
 	}
 
 	if registerer != nil {
@@ -103,6 +113,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.lastPoll,
 			m.probes,
 			m.probeDuration,
+			m.incidents,
 		)
 	}
 

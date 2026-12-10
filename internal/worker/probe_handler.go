@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/askii12/api-observatory/internal/domain"
@@ -73,6 +74,15 @@ func (h *ProbeHandler) Handle(
 	}
 
 	if change.Transition != domain.IncidentUnchanged {
+		h.metrics.incidents.WithLabelValues(string(change.Transition)).Inc()
+		// The change is part of the "process monitor" trace, next to the
+		// queries that made it.
+		trace.SpanFromContext(ctx).SetAttributes(
+			attribute.String("incident.transition", string(change.Transition)),
+			attribute.String("incident.id", change.IncidentID),
+			attribute.Int("incident.notifications", change.Notifications),
+		)
+
 		h.logger.InfoContext(
 			ctx,
 			"incident "+string(change.Transition),

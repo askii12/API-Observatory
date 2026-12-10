@@ -115,3 +115,15 @@ type ChannelTestResult struct {
 	StatusCode int    `json:"status_code,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
+
+// AlertingState is a snapshot of incidents and the outbox, exported as
+// gauges.
+type AlertingState struct {
+	OpenIncidents        int
+	PendingNotifications int
+	// OverdueAge is how long the most overdue pending notification has been
+	// due without being delivered; 0 when none is overdue. It grows when
+	// delivery stalls, unlike the pending count, which also holds
+	// notifications waiting for a scheduled retry.
+	OverdueAge time.Duration
+}
