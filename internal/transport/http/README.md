@@ -2,6 +2,13 @@
 
 The HTTP transport layer contains routing, handlers, request validation, and response mapping.
 
+## Middleware order
+
+`Trace(RequestLogger(Instrument(mux)))`, as wired in `cmd/api`:
+
+- `Trace` is outermost: it starts the request span, so the logger can add `trace_id`.
+- `Instrument` wraps the mux directly: it reads the matched route (`r.Pattern`) for metric labels and the span name.
+
 ## Request ID and logging
 
 `RequestLogger` wraps the router:

@@ -280,3 +280,34 @@ func TestLoadWorkerRejectsInvalidMetricsAddr(t *testing.T) {
 		t.Fatalf("LoadWorker() error = %v, want METRICS_ADDR error", err)
 	}
 }
+
+func TestLoadTracingConfig(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{name: "off by default", env: map[string]string{}, want: false},
+		{name: "OTLP endpoint", env: map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://jaeger:4318"}, want: true},
+		{name: "traces endpoint", env: map[string]string{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://jaeger:4318/v1/traces"}, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.env["DATABASE_URL"] = testDSN
+
+			api, err := LoadAPI(env(tt.env))
+			if err != nil {
+				t.Fatalf("LoadAPI() error = %v", err)
+			}
+			wrk, err := LoadWorker(env(tt.env), "host-42")
+			if err != nil {
+				t.Fatalf("LoadWorker() error = %v", err)
+			}
+
+			if api.Tracing.Enabled != tt.want || wrk.Tracing.Enabled != tt.want {
+				t.Errorf("Tracing.Enabled = %v (API), %v (worker), want %v", api.Tracing.Enabled, wrk.Tracing.Enabled, tt.want)
+			}
+		})
+	}
+}

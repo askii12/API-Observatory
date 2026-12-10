@@ -5,7 +5,7 @@
 #   docker build -f deploy/docker/Dockerfile --target api -t api-observatory-api .
 
 # Build with a supported Go release; go.mod only sets the minimum language
-# version (1.25), and older toolchains stop receiving security fixes.
+# version (1.26), and older toolchains stop receiving security fixes.
 FROM golang:1.27-alpine AS build
 
 WORKDIR /src

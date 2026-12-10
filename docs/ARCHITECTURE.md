@@ -102,6 +102,14 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - Worker: records carry `worker_id`, and per-monitor failures carry `monitor_id`.
 - Never logged: query strings, request headers, `DATABASE_URL`.
 
+### Tracing
+
+OpenTelemetry tracing, exported over OTLP/HTTP. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; then the processes install a global tracer provider (`internal/tracing`), and otherwise OpenTelemetry's no-op provider makes instrumentation nearly free.
+
+- API: one server span per request (`Trace` middleware), named after the route pattern (`GET /api/v1/monitors/{id}`), with method, path, `http.route` and status code. Only `5xx` marks a span as failed. A W3C `traceparent` header from the caller is continued.
+- Logs: request records and handler logs carry `trace_id`, so a trace can be found from a log line and back.
+- Spans are flushed at shutdown with a 5 s deadline; an unreachable collector is logged as a warning and never stops the process.
+
 ### Metrics
 
 Prometheus metrics (ADR-0003) are served on a separate port, `METRICS_ADDR`, not next to the public API: they expose internals. Each process uses its own registry (`internal/metrics`); labels never identify a monitor.

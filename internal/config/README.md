@@ -43,3 +43,15 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | `METRICS_ADDR` | `:9102` | Listen address of the metrics server (`/metrics`, `/healthz`). Two workers on one host need different addresses |
 
 `WORKER_CONCURRENCY` should stay below the database pool size (currently 10 connections), since each probe writes its result.
+
+## Tracing (API and worker)
+
+Tracing is off unless an OTLP endpoint is set. The OpenTelemetry SDK reads the standard variables itself; the most useful:
+
+| Variable | Default | Description |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | OTLP/HTTP collector, e.g. `http://localhost:4318`. Setting it (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) enables tracing |
+| `OTEL_SERVICE_NAME` | `api-observatory-api` / `api-observatory-worker` | Service name shown in the tracing UI |
+| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | Sampling, e.g. `parentbased_traceidratio` with `OTEL_TRACES_SAMPLER_ARG=0.1` for 10% |
+
+Full list: the OpenTelemetry SDK environment variable specification.

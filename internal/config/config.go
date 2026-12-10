@@ -31,6 +31,12 @@ type Log struct {
 }
 
 // API is the configuration of cmd/api.
+// Tracing is the OpenTelemetry tracing configuration. Tracing is off unless
+// OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set.
+type Tracing struct {
+	Enabled bool
+}
+
 type API struct {
 	DatabaseURL string
 	Log         Log
@@ -39,6 +45,8 @@ type API struct {
 	// MetricsAddr is the listen address of the metrics server (/metrics,
 	// /healthz), kept off the public API port.
 	MetricsAddr string
+
+	Tracing Tracing
 }
 
 // HTTPServer holds the HTTP listener address and server timeouts.
@@ -64,6 +72,8 @@ type Worker struct {
 	// MetricsAddr is the listen address of the metrics server (/metrics,
 	// /healthz). It must differ from other processes on the same host.
 	MetricsAddr string
+
+	Tracing Tracing
 }
 
 // LoadAPI reads the API configuration. All invalid variables are reported
@@ -83,6 +93,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 			ShutdownTimeout:   l.duration("HTTP_SHUTDOWN_TIMEOUT", 15*time.Second),
 		},
 		MetricsAddr: l.address("METRICS_ADDR", ":9101"),
+		Tracing:     l.tracing(),
 	}
 
 	if err := l.err(); err != nil {
@@ -116,6 +127,7 @@ func LoadWorker(
 			ShutdownTimeout: l.duration("WORKER_SHUTDOWN_TIMEOUT", defaults.ShutdownTimeout),
 		},
 		MetricsAddr: l.address("METRICS_ADDR", ":9102"),
+		Tracing:     l.tracing(),
 	}
 
 	// Invalid variables fall back to their defaults, so Validate can run in
@@ -148,6 +160,17 @@ func (l *loader) string(key, fallback string) string {
 	}
 
 	return fallback
+}
+
+// tracing enables OpenTelemetry tracing when an OTLP endpoint is configured.
+// The exporter and SDK read the standard OTEL_* variables themselves
+// (endpoint, headers, OTEL_SERVICE_NAME, OTEL_TRACES_SAMPLER), so only the
+// on/off decision is made here.
+func (l *loader) tracing() Tracing {
+	return Tracing{
+		Enabled: l.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" ||
+			l.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "",
+	}
 }
 
 // address reads a listen address in host:port form, such as ":9102".

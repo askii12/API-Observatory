@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 // RequestIDHeader carries the request ID in requests and responses.
@@ -39,6 +41,11 @@ func RequestLogger(logger *slog.Logger, next http.Handler) http.Handler {
 		w.Header().Set(RequestIDHeader, requestID)
 
 		requestLogger := logger.With("request_id", requestID)
+		// Set when Trace runs before this middleware and tracing is enabled;
+		// links log records to the trace.
+		if spanContext := trace.SpanContextFromContext(r.Context()); spanContext.IsValid() {
+			requestLogger = requestLogger.With("trace_id", spanContext.TraceID().String())
+		}
 		r = r.WithContext(context.WithValue(r.Context(), loggerContextKey{}, requestLogger))
 
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}

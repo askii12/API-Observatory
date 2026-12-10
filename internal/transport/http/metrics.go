@@ -53,7 +53,8 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	return m
 }
 
-// Instrument records request count, duration and in-flight requests.
+// Instrument records request count, duration and in-flight requests, and names
+// the request's trace span after the matched route.
 //
 // It must wrap the ServeMux directly: the route label is the pattern the mux
 // matched (r.Pattern, such as "GET /api/v1/monitors/{id}"), which the mux sets
@@ -75,6 +76,7 @@ func Instrument(m *Metrics, next http.Handler) http.Handler {
 		if route == "" {
 			route = unmatchedRoute
 		}
+		nameSpan(r, route)
 
 		m.requests.WithLabelValues(method, route, strconv.Itoa(recorder.status)).Inc()
 		m.duration.WithLabelValues(method, route).Observe(time.Since(started).Seconds())

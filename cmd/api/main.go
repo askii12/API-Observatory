@@ -12,10 +12,13 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/askii12/api-observatory/internal/config"
 	"github.com/askii12/api-observatory/internal/logging"
 	"github.com/askii12/api-observatory/internal/metrics"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
+	"github.com/askii12/api-observatory/internal/tracing"
 	httptransport "github.com/askii12/api-observatory/internal/transport/http"
 	"github.com/askii12/api-observatory/migrations"
 )
@@ -68,6 +71,14 @@ func run() error {
 		stop()
 	}()
 
+	shutdownTracing, err := tracing.Setup(ctx, cfg.Tracing, "api-observatory-api", logger)
+	if err != nil {
+		return err
+	}
+	// Deferred before the database and the server, so it runs after them:
+	// spans of the final requests are flushed once the server has drained.
+	defer tracing.Flush(shutdownTracing, logger)
+
 	startupCtx, cancelStartup := context.WithTimeout(ctx, startupTimeout)
 	defer cancelStartup()
 
@@ -97,11 +108,14 @@ func run() error {
 	registry := metrics.NewRegistry()
 	httpMetrics := httptransport.NewMetrics(registry)
 
-	// Instrument wraps the router directly: it reads the route pattern the
-	// ServeMux sets on the request.
-	handler := httptransport.RequestLogger(
-		logger,
-		httptransport.Instrument(httpMetrics, newRouter(db)),
+	// Trace is outermost, so request logs carry the trace ID; Instrument
+	// wraps the router directly to see the matched route.
+	handler := httptransport.Trace(
+		otel.GetTracerProvider(),
+		httptransport.RequestLogger(
+			logger,
+			httptransport.Instrument(httpMetrics, newRouter(db)),
+		),
 	)
 
 	// Deferred after db.Close, so it runs before it: metrics stay available
@@ -124,6 +138,7 @@ func run() error {
 		"API listening",
 		"addr", listener.Addr().String(),
 		"metrics_addr", cfg.MetricsAddr,
+		"tracing", cfg.Tracing.Enabled,
 		"log_level", cfg.Log.Level.String(),
 	)
 
