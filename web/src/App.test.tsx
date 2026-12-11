@@ -32,7 +32,7 @@ const monitors = [monitor("m1", "alpha"), monitor("m2", "beta"), monitor("m3", "
 const routes = {
   "/api/v1/monitors": monitors,
   "/api/v1/incidents": {
-    data: [{ id: "i1", monitor_id: "m2", opened_at: "2026-12-10T10:00:00Z", resolved_at: null, failure_count: 3, last_error: "connection refused" }],
+    data: [{ id: "i1", monitor_id: "m2", kind: "down", opened_at: "2026-12-10T10:00:00Z", resolved_at: null, failure_count: 3, last_error: "connection refused" }],
     limit: 100,
     offset: 0,
   },
@@ -57,6 +57,16 @@ describe("App", () => {
     });
     expect(summary).toEqual(["beta:Down", "delta:Failing", "alpha:Up", "gamma:Paused"]);
     expect(sessionStorage.getItem("observatory.apiKey")).toBe(VALID_KEY);
+  });
+
+  it("does not mark a monitor Down for a burn-rate incident", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const burning = { id: "i2", monitor_id: "m1", kind: "slo_burn_fast", opened_at: "2026-12-10T10:00:00Z", resolved_at: null, failure_count: 5, last_error: "burn rate" };
+    renderApp(<App />, fakeFetch({ ...routes, "/api/v1/incidents": { data: [burning], limit: 100, offset: 0 } }));
+
+    const rows = await screen.findAllByRole("row");
+    const alpha = rows.find((row) => within(row).queryByText("alpha"));
+    expect(within(alpha!).getByText("Up")).toBeInTheDocument();
   });
 
   it("rejects a key the API does not accept", async () => {
@@ -114,7 +124,7 @@ describe("App", () => {
     renderApp(<App />, fetchFn, "/monitors/m2");
 
     expect(await screen.findByRole("heading", { name: "beta" })).toBeInTheDocument();
-    expect(screen.getByText("Down")).toBeInTheDocument();
+    expect(screen.getByText("Down", { selector: ".badge" })).toBeInTheDocument();
     expect(await screen.findByText("70.00%")).toBeInTheDocument();
     expect(screen.getByText("90 ms / 250 ms")).toBeInTheDocument();
     expect(screen.getByText("timeout")).toBeInTheDocument();

@@ -29,6 +29,10 @@ func (r *IncidentRepository) List(
 		args = append(args, filter.MonitorID)
 		conditions = append(conditions, fmt.Sprintf("monitor_id = $%d", len(args)))
 	}
+	if filter.Kind != "" {
+		args = append(args, string(filter.Kind))
+		conditions = append(conditions, fmt.Sprintf("kind = $%d", len(args)))
+	}
 	if filter.Open != nil {
 		if *filter.Open {
 			conditions = append(conditions, "resolved_at IS NULL")
@@ -44,7 +48,7 @@ func (r *IncidentRepository) List(
 
 	args = append(args, filter.Limit, filter.Offset)
 	query := fmt.Sprintf(`
-		SELECT id, monitor_id, opened_at, resolved_at, failure_count, last_error
+		SELECT id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error
 		FROM incidents
 		%s
 		ORDER BY opened_at DESC, id DESC
@@ -69,6 +73,7 @@ func (r *IncidentRepository) List(
 		if err := rows.Scan(
 			&incident.ID,
 			&incident.MonitorID,
+			&incident.Kind,
 			&incident.OpenedAt,
 			&resolvedAt,
 			&incident.FailureCount,

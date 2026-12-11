@@ -260,7 +260,7 @@ func TestProbeHandlerCountsIncidentsAndAnnotatesSpan(t *testing.T) {
 				if counted == transition {
 					want = 1
 				}
-				assertMetric(t, "incidents "+string(counted), testutil.ToFloat64(metrics.incidents.WithLabelValues(string(counted))), want)
+				assertMetric(t, "incidents "+string(counted), testutil.ToFloat64(metrics.incidents.WithLabelValues(string(domain.IncidentKindDown), string(counted))), want)
 			}
 
 			var parent sdktrace.ReadOnlySpan

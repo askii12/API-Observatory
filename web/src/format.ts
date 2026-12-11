@@ -1,3 +1,5 @@
+import type { IncidentKind } from "./api/types";
+
 // Formatting helpers, with the user's locale and time zone.
 
 export function formatDateTime(value: string): string {
@@ -40,4 +42,14 @@ export function formatMs(value: number): string {
 // secrets with Go's len(), so "ж" counts as 2.
 export function byteLength(value: string): number {
   return new TextEncoder().encode(value).length;
+}
+
+const INCIDENT_KINDS: Record<IncidentKind, string> = {
+  down: "Down",
+  slo_burn_fast: "SLO burn, fast",
+  slo_burn_slow: "SLO burn, slow",
+};
+
+export function formatIncidentKind(kind: IncidentKind): string {
+  return INCIDENT_KINDS[kind] ?? kind;
 }

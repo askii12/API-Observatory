@@ -7,7 +7,7 @@ import { AvailabilityChart, LatencyChart } from "../components/charts";
 import { SLOCard } from "../components/SLOCard";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { monitorState, StatusBadge } from "../components/StatusBadge";
-import { formatDateTime, formatDuration, formatMs, formatPercent, formatRelative } from "../format";
+import { formatDateTime, formatDuration, formatIncidentKind, formatMs, formatPercent, formatRelative } from "../format";
 import { useApi } from "../useApi";
 
 function plural(count: number, one: string, many = `${one}s`): string {
@@ -82,7 +82,9 @@ export function MonitorDetail() {
       navigate("/");
     });
   };
-  const open = incidents.some((incident) => incident.resolved_at === null);
+  // Only a down incident makes the monitor Down; burn-rate ones show on the
+  // SLO card.
+  const open = incidents.some((incident) => incident.resolved_at === null && incident.kind === "down");
   const metrics = analytics.data?.metrics;
 
   return (
@@ -164,6 +166,7 @@ export function MonitorDetail() {
         <table>
           <thead>
             <tr>
+              <th>Kind</th>
               <th>Opened</th>
               <th>Duration</th>
               <th>Status</th>
@@ -173,6 +176,7 @@ export function MonitorDetail() {
           <tbody>
             {incidents.map((incident) => (
               <tr key={incident.id}>
+                <td>{formatIncidentKind(incident.kind)}</td>
                 <td>{formatDateTime(incident.opened_at)}</td>
                 <td>{formatDuration(incident.opened_at, incident.resolved_at)}</td>
                 <td>{incident.resolved_at ? "Resolved" : <strong>Open</strong>}</td>

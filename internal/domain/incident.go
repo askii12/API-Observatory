@@ -13,19 +13,37 @@ const (
 	MaxAlertThreshold        = 100
 )
 
-// Incident is a period during which a monitor kept failing: opened after
-// FailureThreshold consecutive failed probes, resolved after
-// RecoveryThreshold consecutive successful ones.
+// IncidentKind is the rule that opened an incident (ADR-0009).
+type IncidentKind string
+
+const (
+	// IncidentKindDown: FailureThreshold consecutive failed probes (ADR-0004).
+	IncidentKindDown IncidentKind = "down"
+	// IncidentKindSLOBurnFast and IncidentKindSLOBurnSlow: the SLO error
+	// budget burns too fast (BurnLevels).
+	IncidentKindSLOBurnFast IncidentKind = "slo_burn_fast"
+	IncidentKindSLOBurnSlow IncidentKind = "slo_burn_slow"
+)
+
+// IncidentKinds lists every kind.
+var IncidentKinds = []IncidentKind{IncidentKindDown, IncidentKindSLOBurnFast, IncidentKindSLOBurnSlow}
+
+// Incident is a period during which a monitor broke one of its rules. A
+// down incident opens after FailureThreshold consecutive failed probes and
+// resolves after RecoveryThreshold consecutive successful ones; burn-rate
+// incidents follow BurnLevels. A monitor has at most one open incident of
+// each kind.
 type Incident struct {
-	ID         string     `json:"id"`
-	MonitorID  string     `json:"monitor_id"`
-	OpenedAt   time.Time  `json:"opened_at"`
-	ResolvedAt *time.Time `json:"resolved_at"`
-	// FailureCount is the number of consecutive failures when the incident
-	// opened.
+	ID         string       `json:"id"`
+	MonitorID  string       `json:"monitor_id"`
+	Kind       IncidentKind `json:"kind"`
+	OpenedAt   time.Time    `json:"opened_at"`
+	ResolvedAt *time.Time   `json:"resolved_at"`
+	// FailureCount is, when the incident opened, the consecutive failures
+	// (down) or the failed checks in the level's long window (burn rate).
 	FailureCount int `json:"failure_count"`
-	// LastError is the error of the latest failed probe while the incident
-	// was open.
+	// LastError is the error of the latest failed probe while a down
+	// incident was open, or the burn rate that opened a burn-rate incident.
 	LastError *string `json:"last_error"`
 }
 
@@ -99,6 +117,7 @@ type ProbeRecorder interface {
 // IncidentFilter selects incidents; empty fields match everything.
 type IncidentFilter struct {
 	MonitorID string
+	Kind      IncidentKind
 	// Open selects open (true) or resolved (false) incidents; nil selects
 	// both.
 	Open   *bool

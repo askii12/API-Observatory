@@ -3,6 +3,7 @@ package httptransport
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -26,7 +27,8 @@ type incidentsResponse struct {
 }
 
 // List serves GET /api/v1/incidents: incidents of all monitors, newest
-// first, optionally filtered by ?status=open|resolved.
+// first, optionally filtered by ?status=open|resolved and
+// ?kind=down|slo_burn_fast|slo_burn_slow.
 func (h *IncidentHandler) List(w http.ResponseWriter, r *http.Request) {
 	h.list(w, r, "")
 }
@@ -61,6 +63,14 @@ func (h *IncidentHandler) list(w http.ResponseWriter, r *http.Request, monitorID
 	default:
 		writeError(w, http.StatusBadRequest, "status must be open or resolved")
 		return
+	}
+
+	if kind := r.URL.Query().Get("kind"); kind != "" {
+		if !slices.Contains(domain.IncidentKinds, domain.IncidentKind(kind)) {
+			writeError(w, http.StatusBadRequest, "kind must be down, slo_burn_fast or slo_burn_slow")
+			return
+		}
+		filter.Kind = domain.IncidentKind(kind)
 	}
 
 	// An empty list must not hide a mistyped monitor ID.

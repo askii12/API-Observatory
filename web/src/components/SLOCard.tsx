@@ -1,5 +1,5 @@
-import type { SLOReport } from "../api/types";
-import { formatDateTime, formatPercent } from "../format";
+import type { Incident, SLOReport } from "../api/types";
+import { formatDateTime, formatIncidentKind, formatPercent, formatRelative } from "../format";
 import { useApi } from "../useApi";
 import { ErrorNotice } from "./ErrorNotice";
 
@@ -36,9 +36,20 @@ export function budgetText(report: SLOReport): string {
 
 // SLOCard shows a monitor's availability SLO (ADR-0008).
 export function SLOCard({ monitorId }: { monitorId: string }) {
-  const { data, error } = useApi((client, signal) => client.getSLO(monitorId, signal), [monitorId], 60_000);
+  const { data: loaded, error } = useApi(
+    async (client, signal) => {
+      const [report, open] = await Promise.all([
+        client.getSLO(monitorId, signal),
+        client.listOpenMonitorIncidents(monitorId, signal),
+      ]);
+      return { report, burning: open.data.filter((i) => i.kind !== "down" && i.resolved_at === null) };
+    },
+    [monitorId],
+    60_000,
+  );
 
-  if (!data) return <ErrorNotice error={error} />;
+  if (!loaded) return <ErrorNotice error={error} />;
+  const { report: data, burning } = loaded;
 
   const ratio = data.error_budget.remaining_ratio;
   const met = data.availability !== null && data.availability >= data.target;
@@ -55,6 +66,7 @@ export function SLOCard({ monitorId }: { monitorId: string }) {
         </span>
       </div>
       <ErrorNotice error={error} />
+      <BurnAlerts incidents={burning} />
       <dl className="stats">
         <div>
           <dt>Availability, 28 days</dt>
@@ -98,5 +110,20 @@ export function SLOCard({ monitorId }: { monitorId: string }) {
         </p>
       )}
     </div>
+  );
+}
+
+// BurnAlerts lists the monitor's open burn-rate incidents (ADR-0009).
+function BurnAlerts({ incidents }: { incidents: Incident[] }) {
+  if (incidents.length === 0) return null;
+  return (
+    <ul className="burn-alerts" role="alert">
+      {incidents.map((incident) => (
+        <li key={incident.id} className={incident.kind === "slo_burn_fast" ? "bad" : "warn"}>
+          <strong>{formatIncidentKind(incident.kind)}</strong>, opened {formatRelative(incident.opened_at)}
+          {incident.last_error && <span className="muted">: {incident.last_error}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }

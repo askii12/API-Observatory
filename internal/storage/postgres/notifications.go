@@ -68,7 +68,7 @@ func (o *NotificationOutbox) ClaimDue(
 		SELECT
 			claimed.id, claimed.event, claimed.attempts,
 			c.id, c.url, c.secret,
-			i.id, i.monitor_id, i.opened_at, i.resolved_at, i.failure_count, i.last_error,
+			i.id, i.monitor_id, i.kind, i.opened_at, i.resolved_at, i.failure_count, i.last_error,
 			m.name
 		FROM claimed
 		JOIN notification_channels AS c ON c.id = claimed.channel_id
@@ -92,7 +92,7 @@ func (o *NotificationOutbox) ClaimDue(
 		if err := rows.Scan(
 			&d.ID, &d.Event, &d.Attempts,
 			&d.ChannelID, &d.ChannelURL, &d.ChannelSecret,
-			&d.Incident.ID, &d.Incident.MonitorID, &d.Incident.OpenedAt, &resolvedAt,
+			&d.Incident.ID, &d.Incident.MonitorID, &d.Incident.Kind, &d.Incident.OpenedAt, &resolvedAt,
 			&d.Incident.FailureCount, &lastError,
 			&d.MonitorName,
 		); err != nil {

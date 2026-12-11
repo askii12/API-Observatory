@@ -8,7 +8,7 @@ const LABELS: Record<MonitorState, string> = {
   pending: "No data",
 };
 
-// down: an open incident; failing: the last probe failed, but not yet
+// down: an open down incident; failing: the last probe failed, but not yet
 // enough times in a row to open one.
 export function monitorState(
   enabled: boolean,

@@ -321,6 +321,7 @@ paths:
       operationId: listMonitorIncidents
       parameters:
         - $ref: "#/components/parameters/IncidentStatus"
+        - $ref: "#/components/parameters/IncidentKind"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       x-required-role: viewer
@@ -344,6 +345,7 @@ paths:
       operationId: listIncidents
       parameters:
         - $ref: "#/components/parameters/IncidentStatus"
+        - $ref: "#/components/parameters/IncidentKind"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       x-required-role: viewer
@@ -879,6 +881,12 @@ components:
       schema:
         type: string
         enum: [open, resolved]
+    IncidentKind:
+      name: kind
+      in: query
+      description: Only incidents of this kind; all kinds when omitted.
+      schema:
+        $ref: "#/components/schemas/IncidentKind"
 
   securitySchemes:
     ApiKey:
@@ -912,6 +920,7 @@ components:
             $ref: "#/components/schemas/Error"
           example:
             error: insufficient role
+
     IncidentPage:
       description: One page of incidents.
       headers:
@@ -1322,7 +1331,10 @@ components:
 
     Incident:
       type: object
-      required: [id, monitor_id, opened_at, resolved_at, failure_count, last_error]
+      description: |
+        A period during which a monitor broke one of its rules. A monitor has
+        at most one open incident of each kind.
+      required: [id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error]
       properties:
         id:
           type: string
@@ -1330,20 +1342,32 @@ components:
         monitor_id:
           type: string
           format: uuid
+        kind:
+          $ref: "#/components/schemas/IncidentKind"
         opened_at:
           type: string
           format: date-time
-          description: When the probe that opened the incident ran.
+          description: When the probe that opened a down incident ran, or when the burn-rate evaluation opened one.
         resolved_at:
           type: [string, "null"]
           format: date-time
-          description: When the probe that resolved it ran; null while open.
+          description: When it was resolved, by a probe or the burn-rate evaluation; null while open.
         failure_count:
           type: integer
-          description: Consecutive failures when the incident opened.
+          description: When the incident opened, the consecutive failures (down) or the failed checks in the level's long window (burn rate).
         last_error:
           type: [string, "null"]
-          description: Error of the latest failed probe while the incident was open.
+          description: For down, the error of the latest failed probe while the incident was open; for burn rate, the burn rates that opened it.
+
+    IncidentKind:
+      type: string
+      enum: [down, slo_burn_fast, slo_burn_slow]
+      description: |
+        The rule that opened the incident. `down`: `failure_threshold`
+        consecutive failed probes (ADR-0004). `slo_burn_fast` and
+        `slo_burn_slow`: the SLO error budget burns at ×14.4 over 1 h and
+        5 min, or ×6 over 6 h and 30 min; the short window stretches to three
+        check intervals, and at least 3 failed checks are needed (ADR-0009).
 
     IncidentPage:
       type: object

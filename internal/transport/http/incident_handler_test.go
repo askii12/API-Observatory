@@ -73,7 +73,7 @@ func TestListIncidentsFilters(t *testing.T) {
 }
 
 func TestListIncidentsRejectsBadParameters(t *testing.T) {
-	for _, query := range []string{"?status=closed", "?limit=0", "?limit=101", "?offset=-1"} {
+	for _, query := range []string{"?status=closed", "?kind=slo", "?kind=DOWN", "?limit=0", "?limit=101", "?offset=-1"} {
 		t.Run(query, func(t *testing.T) {
 			server := newIncidentServer(&mockMonitorRepository{}, &mockIncidentRepository{})
 
@@ -129,5 +129,23 @@ func TestListMonitorIncidentsErrors(t *testing.T) {
 				t.Errorf("status = %d, want %d", rec.Code, tt.wantStatus)
 			}
 		})
+	}
+}
+
+func TestListIncidentsKindFilter(t *testing.T) {
+	for query, want := range map[string]domain.IncidentKind{
+		"":                                "",
+		"?kind=down":                      domain.IncidentKindDown,
+		"?kind=slo_burn_fast":             domain.IncidentKindSLOBurnFast,
+		"?status=open&kind=slo_burn_slow": domain.IncidentKindSLOBurnSlow,
+	} {
+		incidents := &mockIncidentRepository{}
+		server := newIncidentServer(&mockMonitorRepository{}, incidents)
+
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/incidents"+query, nil))
+		if rec.Code != http.StatusOK || incidents.got.Kind != want {
+			t.Errorf("%q: status %d, kind %q; want 200, %q", query, rec.Code, incidents.got.Kind, want)
+		}
 	}
 }

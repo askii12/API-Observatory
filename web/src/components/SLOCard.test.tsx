@@ -47,11 +47,11 @@ function report(overrides: Partial<SLOReport> = {}): SLOReport {
 
 const empty = { data: [], limit: 20, offset: 0 };
 
-function detailRoutes(slo: SLOReport | (() => object), target: number | null = 99.5) {
+function detailRoutes(slo: SLOReport | (() => object), target: number | null = 99.5, incidents: object = empty) {
   return {
     "/api/v1/monitors/m1": { ...monitor, slo_target: target },
     "/api/v1/monitors/m1/results": empty,
-    "/api/v1/monitors/m1/incidents": empty,
+    "/api/v1/monitors/m1/incidents": incidents,
     "/api/v1/monitors/m1/slo": slo,
   };
 }
@@ -107,6 +107,28 @@ describe("SLO on the monitor page", () => {
 
     expect(await screen.findByText("99.10%")).toHaveClass("error-text");
     expect(screen.getByText(/Only checks since/)).toBeInTheDocument();
+  });
+
+  it("shows open burn-rate alerts without marking the monitor Down", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const incident = (id: string, kind: string, resolved: string | null) => ({
+      id, monitor_id: "m1", kind, opened_at: "2026-12-11T10:00:00Z", resolved_at: resolved, failure_count: 5,
+      last_error: `${kind} burn`,
+    });
+    const incidents = {
+      data: [incident("a", "slo_burn_fast", null), incident("b", "slo_burn_slow", "2026-12-11T11:00:00Z"), incident("c", "down", "2026-12-11T11:00:00Z")],
+      limit: 100,
+      offset: 0,
+    };
+    renderApp(<App />, fakeFetch(detailRoutes(report(), 99.5, incidents)), "/monitors/m1");
+
+    const alert = (await screen.findByText("SLO burn, fast", { selector: ".burn-alerts strong" })).closest("ul")!;
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent("SLO burn, fast");
+    expect(alert).toHaveTextContent("slo_burn_fast burn");
+    expect(alert).not.toHaveTextContent("slo_burn_slow");
+    expect(screen.queryByText("Down", { selector: ".badge" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("SLO burn, slow").length).toBeGreaterThan(0); // in the incident list
   });
 
   it("does not ask for an SLO the monitor does not have", async () => {

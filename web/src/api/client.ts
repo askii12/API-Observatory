@@ -149,6 +149,10 @@ export class ApiClient {
     );
   }
 
+  listOpenMonitorIncidents(id: string, signal?: AbortSignal) {
+    return this.get<Page<Incident>>(`/api/v1/monitors/${encodeURIComponent(id)}/incidents?status=open&limit=100`, signal);
+  }
+
   listOpenIncidents(signal?: AbortSignal) {
     return this.get<Page<Incident>>("/api/v1/incidents?status=open&limit=100", signal);
   }

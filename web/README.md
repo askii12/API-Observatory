@@ -1,6 +1,6 @@
 # Web dashboard
 
-React + TypeScript dashboard for API Observatory (ADR-0007): monitor list with current state, monitor detail with availability and latency charts, the availability SLO and error budget when the monitor has a target, incidents and recent checks, and open incidents. With an `admin` key it also creates, edits, pauses and deletes monitors, and manages notification channels: create, edit, send a test event, delete.
+React + TypeScript dashboard for API Observatory (ADR-0007): monitor list with current state, monitor detail with availability and latency charts, the availability SLO and error budget when the monitor has a target with its open burn-rate alerts, incidents and recent checks, and open incidents. With an `admin` key it also creates, edits, pauses and deletes monitors, and manages notification channels: create, edit, send a test event, delete.
 
 It is a client of the public API only and signs in with an API key, kept in `sessionStorage` until the tab closes; any `401` (for example a revoked key) returns to the sign-in screen. Use a `viewer` key to look and an `admin` key to make changes. The dashboard finds the role by calling the admin-only `GET /api/v1/api-keys` (200 or 403) and shows the change actions only to admins; the API enforces roles either way.
 

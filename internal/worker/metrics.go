@@ -19,7 +19,16 @@ type Metrics struct {
 	probes        *prometheus.CounterVec
 	probeDuration prometheus.Histogram
 	incidents     *prometheus.CounterVec
+	burnRuns      *prometheus.CounterVec
+	burnDuration  prometheus.Histogram
 }
+
+// Results for observatory_worker_burn_rate_runs_total.
+const (
+	burnRunCompleted = "completed"
+	burnRunSkipped   = "skipped"
+	burnRunError     = "error"
+)
 
 // Reasons for observatory_worker_monitor_failures_total.
 const (
@@ -87,8 +96,21 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: metrics.Namespace,
 			Subsystem: subsystem,
 			Name:      "incidents_total",
-			Help:      "Incident changes caused by probe results: opened or resolved.",
-		}, []string{"transition"}),
+			Help:      "Incident changes by kind (down, slo_burn_fast, slo_burn_slow) and transition (opened, resolved).",
+		}, []string{"kind", "transition"}),
+		burnRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "burn_rate_runs_total",
+			Help:      "Burn-rate evaluation rounds: completed, skipped (another worker holds the lock) or error.",
+		}, []string{"result"}),
+		burnDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "burn_rate_run_duration_seconds",
+			Help:      "Duration of completed burn-rate evaluation rounds.",
+			Buckets:   []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+		}),
 	}
 
 	// Create every labelled series up front, so they are exported as 0
@@ -99,8 +121,13 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	for _, status := range []domain.ProbeStatus{domain.ProbeStatusSuccess, domain.ProbeStatusFailure} {
 		m.probes.WithLabelValues(string(status))
 	}
-	for _, transition := range []domain.IncidentTransition{domain.IncidentOpened, domain.IncidentResolved} {
-		m.incidents.WithLabelValues(string(transition))
+	for _, kind := range domain.IncidentKinds {
+		for _, transition := range []domain.IncidentTransition{domain.IncidentOpened, domain.IncidentResolved} {
+			m.incidents.WithLabelValues(string(kind), string(transition))
+		}
+	}
+	for _, result := range []string{burnRunCompleted, burnRunSkipped, burnRunError} {
+		m.burnRuns.WithLabelValues(result)
 	}
 
 	if registerer != nil {
@@ -114,6 +141,8 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.probes,
 			m.probeDuration,
 			m.incidents,
+			m.burnRuns,
+			m.burnDuration,
 		)
 	}
 

@@ -27,7 +27,10 @@ export function MonitorList() {
     const latest = await Promise.all(
       monitors.map((monitor) => client.listResults(monitor.id, 1, signal)),
     );
-    const down = new Set(open.data.map((incident: Incident) => incident.monitor_id));
+    // Burn-rate incidents (ADR-0009) do not make a monitor Down.
+    const down = new Set(
+      open.data.filter((incident: Incident) => incident.kind === "down").map((incident: Incident) => incident.monitor_id),
+    );
 
     return monitors
       .map((monitor, index): Row => {

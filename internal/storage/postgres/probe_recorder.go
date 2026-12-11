@@ -58,7 +58,7 @@ func (r *ProbeResultRepository) Record(
 	var openIncidentID sql.NullString
 	err = tx.QueryRowContext(ctx, `
 		SELECT id FROM incidents
-		WHERE monitor_id = $1 AND resolved_at IS NULL
+		WHERE monitor_id = $1 AND kind = 'down' AND resolved_at IS NULL
 	`, result.MonitorID).Scan(&openIncidentID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.IncidentChange{}, fmt.Errorf("find open incident: %w", err)
@@ -114,20 +114,9 @@ func (r *ProbeResultRepository) Record(
 	}
 
 	if transition != domain.IncidentUnchanged {
-		// The outbox (ADR-0004): committed with the incident change, so a
-		// crash cannot leave one without the other.
-		queued, err := tx.ExecContext(ctx, `
-			INSERT INTO notifications (incident_id, channel_id, event)
-			SELECT $1, id, $2 FROM notification_channels WHERE enabled
-		`, change.IncidentID, string(transition))
-		if err != nil {
-			return domain.IncidentChange{}, fmt.Errorf("queue notifications: %w", err)
+		if change.Notifications, err = queueNotifications(ctx, tx, change.IncidentID, transition); err != nil {
+			return domain.IncidentChange{}, err
 		}
-		count, err := queued.RowsAffected()
-		if err != nil {
-			return domain.IncidentChange{}, fmt.Errorf("queue notifications: %w", err)
-		}
-		change.Notifications = int(count)
 	}
 
 	if err = tx.Commit(); err != nil {
@@ -135,4 +124,22 @@ func (r *ProbeResultRepository) Record(
 	}
 
 	return change, nil
+}
+
+// queueNotifications writes the outbox rows for an incident change, one per
+// enabled channel (ADR-0004). It runs in the transaction of the change, so a
+// crash cannot leave one without the other.
+func queueNotifications(ctx context.Context, tx *sql.Tx, incidentID string, transition domain.IncidentTransition) (int, error) {
+	queued, err := tx.ExecContext(ctx, `
+		INSERT INTO notifications (incident_id, channel_id, event)
+		SELECT $1, id, $2 FROM notification_channels WHERE enabled
+	`, incidentID, string(transition))
+	if err != nil {
+		return 0, fmt.Errorf("queue notifications: %w", err)
+	}
+	count, err := queued.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("queue notifications: %w", err)
+	}
+	return int(count), nil
 }

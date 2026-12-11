@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { formatDateTime, formatDuration } from "../format";
+import { formatDateTime, formatDuration, formatIncidentKind } from "../format";
 import { useApi } from "../useApi";
 
 export function Incidents() {
@@ -24,6 +24,7 @@ export function Incidents() {
           <thead>
             <tr>
               <th>Monitor</th>
+              <th>Kind</th>
               <th>Opened</th>
               <th>Duration</th>
               <th>Last error</th>
@@ -35,6 +36,7 @@ export function Incidents() {
                 <td>
                   <Link to={`/monitors/${incident.monitor_id}`}>{name ?? incident.monitor_id}</Link>
                 </td>
+                <td>{formatIncidentKind(incident.kind)}</td>
                 <td>{formatDateTime(incident.opened_at)}</td>
                 <td>{formatDuration(incident.opened_at, incident.resolved_at)}</td>
                 <td className="error-text">{incident.last_error ?? "–"}</td>

@@ -26,14 +26,20 @@ const retentionLockKey int64 = 0x0b5e_7e7e_0005
 // process dies, when PostgreSQL drops that connection. ok is false when
 // another worker holds it.
 func (s *RetentionStore) TryLock(ctx context.Context) (unlock func(), ok bool, err error) {
-	conn, err := s.db.Conn(ctx)
+	return tryAdvisoryLock(ctx, s.db, retentionLockKey)
+}
+
+// tryAdvisoryLock takes a session-level advisory lock on a pinned
+// connection; see RetentionStore.TryLock.
+func tryAdvisoryLock(ctx context.Context, db *sql.DB, key int64) (unlock func(), ok bool, err error) {
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("pin connection for retention lock: %w", err)
+		return nil, false, fmt.Errorf("pin connection for advisory lock: %w", err)
 	}
 
-	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, retentionLockKey).Scan(&ok); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&ok); err != nil {
 		_ = conn.Close()
-		return nil, false, fmt.Errorf("take retention lock: %w", err)
+		return nil, false, fmt.Errorf("take advisory lock %d: %w", key, err)
 	}
 	if !ok {
 		_ = conn.Close()
@@ -44,7 +50,7 @@ func (s *RetentionStore) TryLock(ctx context.Context) (unlock func(), ok bool, e
 		// Its own deadline: unlock also runs when ctx is already cancelled.
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock($1)`, retentionLockKey); err != nil {
+		if _, err := conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock($1)`, key); err != nil {
 			// Discard the connection so the pool cannot reuse a session that
 			// still holds the lock.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
