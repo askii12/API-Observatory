@@ -23,7 +23,7 @@ func NewMonitorRepository(db *sql.DB) *MonitorRepository {
 const monitorColumns = `
 	id, name, url, interval_seconds, timeout_ms, enabled,
 	alerts_enabled, failure_threshold, recovery_threshold,
-	next_run_at, created_at, updated_at`
+	next_run_at, created_at, updated_at, slo_target`
 
 // rowScanner is satisfied by *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -31,7 +31,8 @@ type rowScanner interface {
 }
 
 func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
-	return row.Scan(
+	var sloTarget sql.NullFloat64
+	err := row.Scan(
 		&monitor.ID,
 		&monitor.Name,
 		&monitor.URL,
@@ -44,7 +45,13 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 		&monitor.NextRunAt,
 		&monitor.CreatedAt,
 		&monitor.UpdatedAt,
+		&sloTarget,
 	)
+	monitor.SLOTarget = nil
+	if err == nil && sloTarget.Valid {
+		monitor.SLOTarget = &sloTarget.Float64
+	}
+	return err
 }
 
 func (r *MonitorRepository) Create(
@@ -54,9 +61,9 @@ func (r *MonitorRepository) Create(
 	query := `
 		INSERT INTO monitors (
 			name, url, interval_seconds, timeout_ms, enabled,
-			alerts_enabled, failure_threshold, recovery_threshold
+			alerts_enabled, failure_threshold, recovery_threshold, slo_target
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING
 			id, next_run_at, created_at, updated_at
 	`
@@ -72,6 +79,7 @@ func (r *MonitorRepository) Create(
 		monitor.AlertsEnabled,
 		monitor.FailureThreshold,
 		monitor.RecoveryThreshold,
+		monitor.SLOTarget,
 	).Scan(
 		&monitor.ID,
 		&monitor.NextRunAt,
@@ -154,8 +162,9 @@ func (r *MonitorRepository) Update(
 			alerts_enabled = $6,
 			failure_threshold = $7,
 			recovery_threshold = $8,
+			slo_target = $9,
 			updated_at = NOW()
-		WHERE id = $9
+		WHERE id = $10
 		RETURNING ` + monitorColumns
 
 	err := scanMonitor(r.db.QueryRowContext(
@@ -169,6 +178,7 @@ func (r *MonitorRepository) Update(
 		monitor.AlertsEnabled,
 		monitor.FailureThreshold,
 		monitor.RecoveryThreshold,
+		monitor.SLOTarget,
 		monitor.ID,
 	), monitor)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
@@ -249,7 +259,7 @@ func (r *MonitorRepository) ClaimDue(
         RETURNING
             m.id, m.name, m.url, m.interval_seconds, m.timeout_ms, m.enabled,
             m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
-            m.next_run_at, m.created_at, m.updated_at
+            m.next_run_at, m.created_at, m.updated_at, m.slo_target
     `
 
 	rows, err := r.db.QueryContext(

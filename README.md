@@ -83,7 +83,7 @@ Requirements: Go (version declared in `go.mod`), Git, Docker Desktop with Compos
 7. Call the API with it:
    `Invoke-RestMethod http://localhost:8080/api/v1/monitors -Headers @{ Authorization = "Bearer $env:OBSERVATORY_API_KEY" }`
 
-Every `/api/v1` request needs a key; health checks and metrics do not. `admin` keys may do everything, `viewer` keys only read monitors, results and incidents. More keys are created and revoked through `/api/v1/api-keys` ([docs/api/openapi.yaml](docs/api/openapi.yaml)).
+Every `/api/v1` request needs a key; health checks and metrics do not. `admin` keys may do everything, `viewer` keys only read monitors, results, SLOs and incidents. More keys are created and revoked through `/api/v1/api-keys` ([docs/api/openapi.yaml](docs/api/openapi.yaml)).
 
 All variables, defaults and validation rules: [internal/config/README.md](internal/config/README.md). `.env.example` lists them as a template.
 

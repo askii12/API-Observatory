@@ -15,6 +15,7 @@ export const LIMITS = {
   interval: [30, 86400],
   timeout: [500, 30000],
   threshold: [1, 100],
+  sloTarget: [50, 99.999],
 } as const;
 
 // isHttpUrl matches the API's check: an absolute http or https URL with a host.
@@ -36,12 +37,29 @@ export const DEFAULTS: MonitorInput = {
   alerts_enabled: true,
   failure_threshold: 3,
   recovery_threshold: 1,
+  slo_target: null,
 };
 
 export type FieldErrors = Partial<Record<keyof MonitorInput, string>>;
 
 function inRange(value: number, [min, max]: readonly [number, number]): boolean {
   return Number.isInteger(value) && value >= min && value <= max;
+}
+
+// validSLOTarget matches the API (ADR-0008): 50 to 99.999 with at most three
+// decimals, which the database stores exactly.
+export function validSLOTarget(value: number): boolean {
+  const [min, max] = LIMITS.sloTarget;
+  if (!Number.isFinite(value) || value < min || value > max) return false;
+  const scaled = value * 1000;
+  return Math.abs(scaled - Math.round(scaled)) < 1e-6;
+}
+
+// parseSLOTarget reads the form field: empty means no SLO, anything that is
+// not a number is NaN, which validation rejects.
+export function parseSLOTarget(text: string): number | null {
+  const trimmed = text.trim();
+  return trimmed === "" ? null : Number(trimmed);
 }
 
 export function validateMonitor(input: MonitorInput): FieldErrors {
@@ -57,6 +75,9 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (!inRange(input.timeout_ms, LIMITS.timeout)) errors.timeout_ms = "From 500 to 30000 ms.";
   if (!inRange(input.failure_threshold, LIMITS.threshold)) errors.failure_threshold = "From 1 to 100.";
   if (!inRange(input.recovery_threshold, LIMITS.threshold)) errors.recovery_threshold = "From 1 to 100.";
+  if (input.slo_target !== null && !validSLOTarget(input.slo_target)) {
+    errors.slo_target = "From 50 to 99.999, at most three decimals; empty for no SLO.";
+  }
   return errors;
 }
 
@@ -81,6 +102,8 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
   const { client, signOut } = useAuth();
   const navigate = useNavigate();
   const [input, setInput] = useState(initial);
+  // Kept as text so a half-typed "99." is not lost; parsed on submit.
+  const [sloText, setSloText] = useState(initial.slo_target === null ? "" : String(initial.slo_target));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [failure, setFailure] = useState<ApiError>();
   const [busy, setBusy] = useState(false);
@@ -90,13 +113,14 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const found = validateMonitor(input);
+    const withSLO = { ...input, slo_target: parseSLOTarget(sloText) };
+    const found = validateMonitor(withSLO);
     setErrors(found);
     if (Object.keys(found).length > 0 || !client) return;
 
     setBusy(true);
     setFailure(undefined);
-    const body = { ...input, name: input.name.trim(), url: input.url.trim() };
+    const body = { ...withSLO, name: input.name.trim(), url: input.url.trim() };
     try {
       const saved = id ? await client.updateMonitor(id, body) : await client.createMonitor(body);
       navigate(`/monitors/${saved.id}`);
@@ -187,6 +211,20 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
           {field("failure_threshold", "Failures to open an incident", number("failure_threshold"))}
           {field("recovery_threshold", "Successes to resolve it", number("recovery_threshold"))}
         </div>
+        {field(
+          "slo_target",
+          "SLO target (%)",
+          <input
+            id="slo_target"
+            inputMode="decimal"
+            value={sloText}
+            placeholder="99.9"
+            aria-invalid={errors.slo_target ? true : undefined}
+            aria-describedby={errors.slo_target ? "slo_target-error" : undefined}
+            onChange={(event) => setSloText(event.target.value)}
+          />,
+          "Share of checks that should succeed over 28 days. Empty for no SLO.",
+        )}
         <ErrorNotice error={failure} />
         <div className="actions">
           <button type="submit" disabled={busy}>

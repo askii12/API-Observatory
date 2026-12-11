@@ -603,6 +603,48 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/monitors/{id}/slo:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Results]
+      summary: Availability SLO and error budget
+      description: |
+        The monitor's availability against its `slo_target` over the rolling
+        28 days ending now (ADR-0008): error budget and burn rates. Counts
+        checks, not time. With shorter probe-result retention, or for a
+        monitor younger than 28 days, `data_from` shows how far back the data
+        goes.
+      operationId: getMonitorSLO
+      x-required-role: viewer
+      responses:
+        "200":
+          description: The SLO report.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SLOReport"
+        "400":
+          $ref: "#/components/responses/InvalidMonitorID"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: "`monitor not found`, or `monitor has no SLO` when its `slo_target` is null."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: monitor has no SLO
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/api-keys:
     get:
       tags: [API keys]
@@ -1039,6 +1081,7 @@ components:
         - alerts_enabled
         - failure_threshold
         - recovery_threshold
+        - slo_target
         - next_run_at
         - created_at
         - updated_at
@@ -1067,6 +1110,8 @@ components:
           $ref: "#/components/schemas/FailureThreshold"
         recovery_threshold:
           $ref: "#/components/schemas/RecoveryThreshold"
+        slo_target:
+          $ref: "#/components/schemas/SLOTarget"
         next_run_at:
           type: string
           format: date-time
@@ -1101,6 +1146,8 @@ components:
           $ref: "#/components/schemas/FailureThreshold"
         recovery_threshold:
           $ref: "#/components/schemas/RecoveryThreshold"
+        slo_target:
+          $ref: "#/components/schemas/SLOTarget"
 
     UpdateMonitorRequest:
       type: object
@@ -1124,6 +1171,85 @@ components:
           $ref: "#/components/schemas/FailureThreshold"
         recovery_threshold:
           $ref: "#/components/schemas/RecoveryThreshold"
+        slo_target:
+          allOf:
+            - $ref: "#/components/schemas/SLOTarget"
+          description: Omitted keeps the current value; null clears it.
+
+    SLOTarget:
+      type: [number, "null"]
+      minimum: 50
+      maximum: 99.999
+      multipleOf: 0.001
+      description: |
+        Availability objective in percent of successful checks over a
+        rolling 28 days (ADR-0008), at most three decimals; null for no SLO.
+      examples: [99.9]
+
+    SLOReport:
+      type: object
+      required: [monitor_id, target, window, window_start, window_end, data_from, total_checks, failed_checks, availability, error_budget, burn_rates]
+      properties:
+        monitor_id:
+          type: string
+          format: uuid
+        target:
+          type: number
+          description: The monitor's `slo_target`.
+        window:
+          type: string
+          description: Window length as a Go duration, `672h0m0s`.
+        window_start:
+          type: string
+          format: date-time
+        window_end:
+          type: string
+          format: date-time
+          description: Now, in whole seconds; the window ends here, exclusive.
+        data_from:
+          type: [string, "null"]
+          format: date-time
+          description: The oldest check counted; null without checks.
+        total_checks:
+          type: integer
+        failed_checks:
+          type: integer
+        availability:
+          type: [number, "null"]
+          description: Successful checks in percent; null without checks.
+        error_budget:
+          type: object
+          required: [allowed_failures, remaining_failures, remaining_ratio]
+          properties:
+            allowed_failures:
+              type: number
+              description: "Failed checks the target allows in the window: total × (1 − target)."
+            remaining_failures:
+              type: number
+              description: Allowed minus failed; negative when overspent.
+            remaining_ratio:
+              type: [number, "null"]
+              description: 1 untouched, 0 spent, negative overspent; null without checks.
+        burn_rates:
+          type: array
+          description: The last 1 h, 6 h, 24 h and 72 h, in that order.
+          items:
+            type: object
+            required: [period, total_checks, failed_checks, burn_rate]
+            properties:
+              period:
+                type: string
+                examples: [1h0m0s]
+              total_checks:
+                type: integer
+              failed_checks:
+                type: integer
+              burn_rate:
+                type: [number, "null"]
+                description: |
+                  The period's failure ratio divided by the allowed one. 1
+                  spends the budget exactly over the window; above 1 spends
+                  it faster. Null without checks.
 
     MonitorName:
       type: string

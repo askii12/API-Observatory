@@ -173,6 +173,7 @@ func newRouter(db *sql.DB) http.Handler {
 	incidentRepo := postgres.NewIncidentRepository(db)
 	channelRepo := postgres.NewNotificationChannelRepository(db)
 	apiKeyRepo := postgres.NewAPIKeyRepository(db)
+	sloRepo := postgres.NewSLORepository(db)
 
 	// Initialize handlers.
 	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
@@ -185,6 +186,7 @@ func newRouter(db *sql.DB) http.Handler {
 		analyticsRepo,
 	)
 	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo)
+	sloHandler := httptransport.NewSLOHandler(monitorRepo, sloRepo)
 	channelHandler := httptransport.NewNotificationChannelHandler(
 		channelRepo,
 		notify.NewChannelTester(
@@ -217,6 +219,7 @@ func newRouter(db *sql.DB) http.Handler {
 	route("DELETE /api/v1/monitors/{id}", admin, monitorHandler.Delete)
 	route("GET /api/v1/monitors/{id}/results", viewer, probeResultHandler.List)
 	route("GET /api/v1/monitors/{id}/analytics", viewer, analyticsHandler.Get)
+	route("GET /api/v1/monitors/{id}/slo", viewer, sloHandler.Get)
 	route("GET /api/v1/monitors/{id}/incidents", viewer, incidentHandler.ListByMonitor)
 	route("GET /api/v1/incidents", viewer, incidentHandler.List)
 

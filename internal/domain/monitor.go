@@ -22,12 +22,15 @@ type Monitor struct {
 	Enabled         bool   `json:"enabled"`
 	// Alerting (ADR-0004): an incident opens after FailureThreshold consecutive
 	// failed probes and resolves after RecoveryThreshold successful ones.
-	AlertsEnabled     bool      `json:"alerts_enabled"`
-	FailureThreshold  int       `json:"failure_threshold"`
-	RecoveryThreshold int       `json:"recovery_threshold"`
-	NextRunAt         time.Time `json:"next_run_at"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	AlertsEnabled     bool `json:"alerts_enabled"`
+	FailureThreshold  int  `json:"failure_threshold"`
+	RecoveryThreshold int  `json:"recovery_threshold"`
+	// SLOTarget is the availability objective in percent (ADR-0008), or nil
+	// for no SLO.
+	SLOTarget *float64  `json:"slo_target"`
+	NextRunAt time.Time `json:"next_run_at"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ErrNotFound is returned when the requested entity does not exist. Repositories

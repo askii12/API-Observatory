@@ -4,6 +4,7 @@ import { ApiError, RANGES, type AnalyticsRange } from "../api/client";
 import { monitorInput } from "../api/types";
 import { useAuth } from "../auth";
 import { AvailabilityChart, LatencyChart } from "../components/charts";
+import { SLOCard } from "../components/SLOCard";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { monitorState, StatusBadge } from "../components/StatusBadge";
 import { formatDateTime, formatDuration, formatMs, formatPercent, formatRelative } from "../format";
@@ -116,6 +117,8 @@ export function MonitorDetail() {
         .
       </p>
       <ErrorNotice error={overview.error} />
+
+      {monitor.slo_target !== null && <SLOCard monitorId={monitor.id} />}
 
       <div className="range" role="group" aria-label="Range">
         {(Object.keys(RANGES) as AnalyticsRange[]).map((key) => (

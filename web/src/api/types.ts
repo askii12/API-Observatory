@@ -11,6 +11,8 @@ export interface Monitor {
   alerts_enabled: boolean;
   failure_threshold: number;
   recovery_threshold: number;
+  // Availability objective in percent (ADR-0008); null for no SLO.
+  slo_target: number | null;
   next_run_at: string;
   created_at: string;
   updated_at: string;
@@ -94,12 +96,32 @@ export interface MonitorInput {
   alerts_enabled: boolean;
   failure_threshold: number;
   recovery_threshold: number;
+  slo_target: number | null;
 }
 
 export function monitorInput(monitor: Monitor): MonitorInput {
-  const { name, url, interval_seconds, timeout_ms, enabled, alerts_enabled, failure_threshold, recovery_threshold } =
-    monitor;
-  return { name, url, interval_seconds, timeout_ms, enabled, alerts_enabled, failure_threshold, recovery_threshold };
+  const {
+    name,
+    url,
+    interval_seconds,
+    timeout_ms,
+    enabled,
+    alerts_enabled,
+    failure_threshold,
+    recovery_threshold,
+    slo_target,
+  } = monitor;
+  return {
+    name,
+    url,
+    interval_seconds,
+    timeout_ms,
+    enabled,
+    alerts_enabled,
+    failure_threshold,
+    recovery_threshold,
+    slo_target,
+  };
 }
 
 export interface NotificationChannel {
@@ -125,4 +147,22 @@ export interface ChannelTestResult {
   delivered: boolean;
   status_code?: number;
   error?: string;
+}
+
+export interface SLOReport {
+  monitor_id: string;
+  target: number;
+  window: string;
+  window_start: string;
+  window_end: string;
+  data_from: string | null;
+  total_checks: number;
+  failed_checks: number;
+  availability: number | null;
+  error_budget: {
+    allowed_failures: number;
+    remaining_failures: number;
+    remaining_ratio: number | null;
+  };
+  burn_rates: { period: string; total_checks: number; failed_checks: number; burn_rate: number | null }[];
 }

@@ -16,6 +16,7 @@ const existing: Monitor = {
   alerts_enabled: false,
   failure_threshold: 5,
   recovery_threshold: 2,
+  slo_target: null,
   next_run_at: "2026-12-10T12:00:00Z",
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -154,6 +155,7 @@ describe("monitor management", () => {
       alerts_enabled: false,
       failure_threshold: 5,
       recovery_threshold: 2,
+      slo_target: null,
     });
   });
 

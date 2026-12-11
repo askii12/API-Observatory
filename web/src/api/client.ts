@@ -9,6 +9,7 @@ import type {
   Page,
   ProbeResult,
   Role,
+  SLOReport,
 } from "./types";
 
 // ApiError carries the HTTP status, so callers can tell a revoked key (401)
@@ -93,6 +94,10 @@ export class ApiClient {
 
   deleteMonitor(id: string) {
     return this.request<void>("DELETE", `/api/v1/monitors/${encodeURIComponent(id)}`);
+  }
+
+  getSLO(id: string, signal?: AbortSignal) {
+    return this.get<SLOReport>(`/api/v1/monitors/${encodeURIComponent(id)}/slo`, signal);
   }
 
   listChannels(signal?: AbortSignal) {

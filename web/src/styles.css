@@ -148,3 +148,19 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 4
 .test-result { margin: 0.35rem 0 0; font-size: 0.85rem; }
 .grow { flex: 1; min-width: 12rem; }
 .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; }
+
+/* SLO (ADR-0008) */
+.slo { margin: 1.5rem 0; }
+.slo-head { display: flex; align-items: baseline; gap: 0.75rem; }
+.slo-head h3 { margin: 0 0 0.75rem; }
+.slo-budget { flex: 2; }
+.budget-bar { height: 10px; border-radius: 999px; background: var(--empty); overflow: hidden; margin-top: 0.5rem; }
+.budget-fill { display: block; height: 100%; background: var(--ok); }
+.budget-fill.low { background: var(--warn); }
+.budget-text { margin: 0.5rem 0 0; font-size: 0.85rem; font-weight: 400; }
+.burn-rates { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+.burn { display: flex; flex-direction: column; min-width: 5.5rem; padding: 0.4rem 0.7rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.burn strong { font-variant-numeric: tabular-nums; }
+.burn-warn strong { color: var(--warn); }
+.burn-bad strong { color: var(--bad); }
+.burn-rates .hint { flex-basis: 100%; margin: 0.25rem 0 0; }

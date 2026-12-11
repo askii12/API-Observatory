@@ -31,7 +31,7 @@ flowchart LR
 - HTTP routing, middleware, validation, and response mapping.
 - Monitor CRUD use cases.
 - Incident queries and notification channel CRUD; sends test events to channels on request.
-- Query monitor and result data.
+- Query monitor and result data, analytics and availability SLOs.
 - Health/readiness endpoints.
 - Prometheus metrics endpoint.
 
@@ -84,6 +84,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - `timeout_ms`: request timeout
 - `enabled`: whether checks are scheduled
 - `alerts_enabled`, `failure_threshold`, `recovery_threshold`: the alert rule (defaults: on, 3, 1)
+- `slo_target`: availability objective in percent over a rolling 28 days, or null for none (ADR-0008). `GET /api/v1/monitors/{id}/slo` reports availability, error budget and burn rates for the last 1 h, 6 h, 24 h and 72 h, counted from `probe_results` in one query
 - `created_at`, `updated_at`: UTC timestamps
 - `next_run_at`: UTC timestamp
 

@@ -28,6 +28,7 @@ type createMonitorRequest struct {
 	Enabled         *bool  `json:"enabled"`
 
 	alertFields
+	SLOTarget optionalNumber `json:"slo_target"`
 }
 
 type updateMonitorRequest struct {
@@ -38,6 +39,7 @@ type updateMonitorRequest struct {
 	Enabled         *bool  `json:"enabled"`
 
 	alertFields
+	SLOTarget optionalNumber `json:"slo_target"`
 }
 
 // alertFields are optional in both requests, so clients written before
@@ -64,6 +66,31 @@ func (a alertFields) apply(monitor *domain.Monitor) {
 
 func (a alertFields) complete() bool {
 	return a.AlertsEnabled != nil && a.FailureThreshold != nil && a.RecoveryThreshold != nil
+}
+
+// optionalNumber tells an omitted field (Set false) from null (Set true,
+// Value nil): on update, omitting slo_target keeps it and null clears it.
+type optionalNumber struct {
+	Set   bool
+	Value *float64
+}
+
+func (o *optionalNumber) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	if string(data) == "null" {
+		o.Value = nil
+		return nil
+	}
+	var value float64
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	o.Value = &value
+	return nil
+}
+
+func validSLOTarget(target *float64) bool {
+	return target == nil || domain.ValidSLOTarget(*target)
 }
 
 func validThreshold(value int) bool {
@@ -176,10 +203,12 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 		AlertsEnabled:     true,
 		FailureThreshold:  domain.DefaultFailureThreshold,
 		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		SLOTarget:         req.SLOTarget.Value,
 	}
 	req.alertFields.apply(monitor)
 
-	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) {
+	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+		!validSLOTarget(monitor.SLOTarget) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
 	}
@@ -253,8 +282,8 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Enabled:         *req.Enabled,
 	}
 
-	// Omitted alert fields keep their current values.
-	if !req.alertFields.complete() {
+	// Omitted alert fields and SLO target keep their current values.
+	if !req.alertFields.complete() || !req.SLOTarget.Set {
 		current, err := h.repo.GetByID(r.Context(), id)
 		if errors.Is(err, domain.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "monitor not found")
@@ -267,10 +296,15 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		monitor.AlertsEnabled = current.AlertsEnabled
 		monitor.FailureThreshold = current.FailureThreshold
 		monitor.RecoveryThreshold = current.RecoveryThreshold
+		monitor.SLOTarget = current.SLOTarget
 	}
 	req.alertFields.apply(monitor)
+	if req.SLOTarget.Set {
+		monitor.SLOTarget = req.SLOTarget.Value
+	}
 
-	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) {
+	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+		!validSLOTarget(monitor.SLOTarget) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
 	}
