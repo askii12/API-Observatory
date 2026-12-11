@@ -142,3 +142,9 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 4
 .row { display: flex; gap: 1rem; flex-wrap: wrap; }
 .check { display: flex; align-items: center; gap: 0.5rem; }
 .actions { display: flex; align-items: center; gap: 1rem; }
+.row-actions { display: flex; gap: 0.9rem; align-items: center; flex-wrap: wrap; }
+.row-actions button.link { color: var(--accent); }
+.row-actions button.link.danger { color: var(--bad); }
+.test-result { margin: 0.35rem 0 0; font-size: 0.85rem; }
+.grow { flex: 1; min-width: 12rem; }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; }

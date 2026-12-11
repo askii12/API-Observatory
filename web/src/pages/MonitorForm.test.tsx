@@ -201,3 +201,11 @@ describe("monitor management", () => {
     expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("cannot be undone"));
   });
 });
+
+describe("validateMonitor byte limits", () => {
+  it("counts the name in UTF-8 bytes, like the API", () => {
+    const url = "https://example.com";
+    expect(validateMonitor({ ...DEFAULTS, name: "ж".repeat(60), url }).name).toBeUndefined();
+    expect(validateMonitor({ ...DEFAULTS, name: "ж".repeat(61), url }).name).toBeDefined();
+  });
+});

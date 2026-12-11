@@ -1,6 +1,6 @@
 # Web dashboard
 
-React + TypeScript dashboard for API Observatory (ADR-0007): monitor list with current state, monitor detail with availability and latency charts, incidents and recent checks, and open incidents. With an `admin` key it also creates, edits, pauses and deletes monitors.
+React + TypeScript dashboard for API Observatory (ADR-0007): monitor list with current state, monitor detail with availability and latency charts, incidents and recent checks, and open incidents. With an `admin` key it also creates, edits, pauses and deletes monitors, and manages notification channels: create, edit, send a test event, delete.
 
 It is a client of the public API only and signs in with an API key, kept in `sessionStorage` until the tab closes; any `401` (for example a revoked key) returns to the sign-in screen. Use a `viewer` key to look and an `admin` key to make changes. The dashboard finds the role by calling the admin-only `GET /api/v1/api-keys` (200 or 403) and shows the change actions only to admins; the API enforces roles either way.
 
@@ -28,10 +28,12 @@ The dev server proxies `/api` and `/healthz` to the API on the host (`http://hos
 | `src/api/` | Typed API client; the key is sent only in the `Authorization` header |
 | `src/auth.tsx` | Sign-in state, the key in `sessionStorage` and the key's role |
 | `src/useApi.ts` | Loads data, refreshes it every 30 s, signs out on `401` |
-| `src/pages/` | Monitor list, monitor detail, monitor form (create and edit), open incidents |
+| `src/pages/` | Monitor list, monitor detail, monitor form (create and edit), open incidents, notification channels and their form |
 | `src/components/charts.tsx` | Availability and latency charts as plain SVG |
 
-The monitor form checks fields with the API's own limits (no stricter): the API answers any invalid field with one generic message, so the form names the field itself. Edits always send every field, so a `PUT` never relies on server defaults; pausing sends the monitor unchanged except `enabled`.
+Forms check fields with the API's own limits, no stricter, and count names and secrets in UTF-8 bytes as the API does (Go's `len`): the API answers any invalid field with one generic message, so the form names the field itself. Edits always send every field, so a `PUT` never relies on server defaults; pausing sends the monitor unchanged except `enabled`.
+
+Channel secrets are write-only: the form can generate one (32 random bytes, hex) to copy to the receiver, and leaving it empty on edit keeps the current secret. The Channels page is shown to admins only; channel reads are admin-only in the API too, since webhook URLs often hold tokens.
 
 Runtime dependencies are only `react`, `react-dom` and `react-router`; keep it that way unless a feature clearly needs more.
 

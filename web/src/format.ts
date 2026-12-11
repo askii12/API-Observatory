@@ -35,3 +35,9 @@ export function formatPercent(value: number | null): string {
 export function formatMs(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`;
 }
+
+// byteLength is a string's length in UTF-8 bytes: the API limits names and
+// secrets with Go's len(), so "ж" counts as 2.
+export function byteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}

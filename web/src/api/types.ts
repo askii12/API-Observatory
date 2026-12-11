@@ -101,3 +101,28 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     monitor;
   return { name, url, interval_seconds, timeout_ms, enabled, alerts_enabled, failure_threshold, recovery_threshold };
 }
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  type: "webhook";
+  url: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+// The body of POST and PUT /api/v1/notification-channels. The secret is
+// write-only: required on create, omitted on update to keep the current one.
+export interface ChannelInput {
+  name: string;
+  url: string;
+  enabled: boolean;
+  secret?: string;
+}
+
+export interface ChannelTestResult {
+  delivered: boolean;
+  status_code?: number;
+  error?: string;
+}

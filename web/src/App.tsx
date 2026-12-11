@@ -1,13 +1,15 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import { useAuth } from "./auth";
 import { SignIn } from "./components/SignIn";
+import { ChannelFormPage } from "./pages/ChannelForm";
+import { Channels } from "./pages/Channels";
 import { Incidents } from "./pages/Incidents";
 import { MonitorDetail } from "./pages/MonitorDetail";
 import { MonitorFormPage } from "./pages/MonitorForm";
 import { MonitorList } from "./pages/MonitorList";
 
 export function App() {
-  const { client, signOut } = useAuth();
+  const { client, role, signOut } = useAuth();
   if (!client) return <SignIn />;
 
   return (
@@ -19,6 +21,7 @@ export function App() {
             Monitors
           </NavLink>
           <NavLink to="/incidents">Incidents</NavLink>
+          {role === "admin" && <NavLink to="/channels">Channels</NavLink>}
         </nav>
         <button type="button" className="link" onClick={signOut}>
           Sign out
@@ -31,6 +34,9 @@ export function App() {
           <Route path="/monitors/new" element={<MonitorFormPage />} />
           <Route path="/monitors/:id" element={<MonitorDetail />} />
           <Route path="/monitors/:id/edit" element={<MonitorFormPage />} />
+          <Route path="/channels" element={<Channels />} />
+          <Route path="/channels/new" element={<ChannelFormPage />} />
+          <Route path="/channels/:id/edit" element={<ChannelFormPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

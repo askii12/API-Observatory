@@ -4,6 +4,7 @@ import { ApiError } from "../api/client";
 import { monitorInput, type MonitorInput } from "../api/types";
 import { useAuth } from "../auth";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { byteLength } from "../format";
 import { useApi } from "../useApi";
 
 // The same rules as the API (docs/api/openapi.yaml), no stricter: the API
@@ -15,6 +16,16 @@ export const LIMITS = {
   timeout: [500, 30000],
   threshold: [1, 100],
 } as const;
+
+// isHttpUrl matches the API's check: an absolute http or https URL with a host.
+export function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "";
+  } catch {
+    return false;
+  }
+}
 
 export const DEFAULTS: MonitorInput = {
   name: "",
@@ -36,17 +47,11 @@ function inRange(value: number, [min, max]: readonly [number, number]): boolean 
 export function validateMonitor(input: MonitorInput): FieldErrors {
   const errors: FieldErrors = {};
   const name = input.name.trim();
-  if (name === "" || name.length > LIMITS.name) errors.name = `Required, at most ${LIMITS.name} characters.`;
+  if (name === "" || byteLength(name) > LIMITS.name) {
+    errors.name = `Required, at most ${LIMITS.name} bytes (fewer characters outside Latin script).`;
+  }
 
-  let url: URL | undefined;
-  try {
-    url = new URL(input.url.trim());
-  } catch {
-    // reported below
-  }
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.hostname === "") {
-    errors.url = "An absolute http:// or https:// URL.";
-  }
+  if (!isHttpUrl(input.url)) errors.url = "An absolute http:// or https:// URL.";
 
   if (!inRange(input.interval_seconds, LIMITS.interval)) errors.interval_seconds = "From 30 to 86400 seconds.";
   if (!inRange(input.timeout_ms, LIMITS.timeout)) errors.timeout_ms = "From 500 to 30000 ms.";
@@ -143,7 +148,6 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
           <input
             id="name"
             value={input.name}
-            maxLength={LIMITS.name}
             aria-invalid={errors.name ? true : undefined}
             aria-describedby={errors.name ? "name-error" : undefined}
             onChange={(event) => set("name", event.target.value)}

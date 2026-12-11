@@ -1,4 +1,15 @@
-import type { Analytics, Incident, Monitor, MonitorInput, Page, ProbeResult, Role } from "./types";
+import type {
+  Analytics,
+  ChannelInput,
+  ChannelTestResult,
+  Incident,
+  Monitor,
+  MonitorInput,
+  NotificationChannel,
+  Page,
+  ProbeResult,
+  Role,
+} from "./types";
 
 // ApiError carries the HTTP status, so callers can tell a revoked key (401)
 // from a missing permission (403) or a missing resource (404).
@@ -82,6 +93,33 @@ export class ApiClient {
 
   deleteMonitor(id: string) {
     return this.request<void>("DELETE", `/api/v1/monitors/${encodeURIComponent(id)}`);
+  }
+
+  listChannels(signal?: AbortSignal) {
+    return this.get<NotificationChannel[]>("/api/v1/notification-channels", signal);
+  }
+
+  getChannel(id: string, signal?: AbortSignal) {
+    return this.get<NotificationChannel>(`/api/v1/notification-channels/${encodeURIComponent(id)}`, signal);
+  }
+
+  createChannel(input: ChannelInput) {
+    return this.request<NotificationChannel>("POST", "/api/v1/notification-channels", { type: "webhook", ...input });
+  }
+
+  updateChannel(id: string, input: ChannelInput) {
+    return this.request<NotificationChannel>("PUT", `/api/v1/notification-channels/${encodeURIComponent(id)}`, {
+      type: "webhook",
+      ...input,
+    });
+  }
+
+  deleteChannel(id: string) {
+    return this.request<void>("DELETE", `/api/v1/notification-channels/${encodeURIComponent(id)}`);
+  }
+
+  testChannel(id: string) {
+    return this.request<ChannelTestResult>("POST", `/api/v1/notification-channels/${encodeURIComponent(id)}/test`);
   }
 
   listMonitors(signal?: AbortSignal) {
