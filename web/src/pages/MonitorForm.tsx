@@ -1,0 +1,196 @@
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { ApiError } from "../api/client";
+import { monitorInput, type MonitorInput } from "../api/types";
+import { useAuth } from "../auth";
+import { ErrorNotice } from "../components/ErrorNotice";
+import { useApi } from "../useApi";
+
+// The same rules as the API (docs/api/openapi.yaml), no stricter: the API
+// answers any invalid field with one generic message, so the form checks
+// them itself to say which field is wrong.
+export const LIMITS = {
+  name: 120,
+  interval: [30, 86400],
+  timeout: [500, 30000],
+  threshold: [1, 100],
+} as const;
+
+export const DEFAULTS: MonitorInput = {
+  name: "",
+  url: "",
+  interval_seconds: 60,
+  timeout_ms: 5000,
+  enabled: true,
+  alerts_enabled: true,
+  failure_threshold: 3,
+  recovery_threshold: 1,
+};
+
+export type FieldErrors = Partial<Record<keyof MonitorInput, string>>;
+
+function inRange(value: number, [min, max]: readonly [number, number]): boolean {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
+export function validateMonitor(input: MonitorInput): FieldErrors {
+  const errors: FieldErrors = {};
+  const name = input.name.trim();
+  if (name === "" || name.length > LIMITS.name) errors.name = `Required, at most ${LIMITS.name} characters.`;
+
+  let url: URL | undefined;
+  try {
+    url = new URL(input.url.trim());
+  } catch {
+    // reported below
+  }
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.hostname === "") {
+    errors.url = "An absolute http:// or https:// URL.";
+  }
+
+  if (!inRange(input.interval_seconds, LIMITS.interval)) errors.interval_seconds = "From 30 to 86400 seconds.";
+  if (!inRange(input.timeout_ms, LIMITS.timeout)) errors.timeout_ms = "From 500 to 30000 ms.";
+  if (!inRange(input.failure_threshold, LIMITS.threshold)) errors.failure_threshold = "From 1 to 100.";
+  if (!inRange(input.recovery_threshold, LIMITS.threshold)) errors.recovery_threshold = "From 1 to 100.";
+  return errors;
+}
+
+// Route /monitors/new creates a monitor, /monitors/:id/edit changes one.
+export function MonitorFormPage() {
+  const { id } = useParams();
+  const existing = useApi((client, signal) => (id ? client.getMonitor(id, signal) : Promise.resolve(undefined)), [id], 0);
+
+  if (id && !existing.data) {
+    return (
+      <section>
+        <ErrorNotice error={existing.error} />
+        {!existing.error && <p className="muted">Loading…</p>}
+      </section>
+    );
+  }
+  // Keyed, so the form starts from the loaded monitor.
+  return <MonitorForm key={id ?? "new"} id={id} initial={existing.data ? monitorInput(existing.data) : DEFAULTS} />;
+}
+
+function MonitorForm({ id, initial }: { id: string | undefined; initial: MonitorInput }) {
+  const { client, signOut } = useAuth();
+  const navigate = useNavigate();
+  const [input, setInput] = useState(initial);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [failure, setFailure] = useState<ApiError>();
+  const [busy, setBusy] = useState(false);
+
+  const set = <K extends keyof MonitorInput>(key: K, value: MonitorInput[K]) =>
+    setInput((previous) => ({ ...previous, [key]: value }));
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const found = validateMonitor(input);
+    setErrors(found);
+    if (Object.keys(found).length > 0 || !client) return;
+
+    setBusy(true);
+    setFailure(undefined);
+    const body = { ...input, name: input.name.trim(), url: input.url.trim() };
+    try {
+      const saved = id ? await client.updateMonitor(id, body) : await client.createMonitor(body);
+      navigate(`/monitors/${saved.id}`);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) signOut();
+      else if (error instanceof ApiError) setFailure(error);
+      else throw error;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = (key: keyof MonitorInput, label: string, control: React.ReactNode, hint?: string) => (
+    <div className="field">
+      <label htmlFor={key}>{label}</label>
+      {control}
+      {errors[key] ? (
+        <p className="error field-error" id={`${key}-error`}>
+          {errors[key]}
+        </p>
+      ) : (
+        hint && <p className="hint">{hint}</p>
+      )}
+    </div>
+  );
+
+  const number = (key: "interval_seconds" | "timeout_ms" | "failure_threshold" | "recovery_threshold") => (
+    <input
+      id={key}
+      type="number"
+      inputMode="numeric"
+      value={Number.isNaN(input[key]) ? "" : input[key]}
+      aria-invalid={errors[key] ? true : undefined}
+      aria-describedby={errors[key] ? `${key}-error` : undefined}
+      onChange={(event) => set(key, event.target.valueAsNumber)}
+    />
+  );
+
+  return (
+    <section>
+      <p>
+        <Link to={id ? `/monitors/${id}` : "/"}>← {id ? "Back to monitor" : "Monitors"}</Link>
+      </p>
+      <h2>{id ? `Edit ${initial.name}` : "New monitor"}</h2>
+      <form className="form" onSubmit={submit} noValidate>
+        {field(
+          "name",
+          "Name",
+          <input
+            id="name"
+            value={input.name}
+            maxLength={LIMITS.name}
+            aria-invalid={errors.name ? true : undefined}
+            aria-describedby={errors.name ? "name-error" : undefined}
+            onChange={(event) => set("name", event.target.value)}
+          />,
+        )}
+        {field(
+          "url",
+          "URL",
+          <input
+            id="url"
+            type="url"
+            value={input.url}
+            placeholder="https://example.com/health"
+            aria-invalid={errors.url ? true : undefined}
+            aria-describedby={errors.url ? "url-error" : undefined}
+            onChange={(event) => set("url", event.target.value)}
+          />,
+          "Probed with GET. Only public addresses are reachable.",
+        )}
+        <div className="row">
+          {field("interval_seconds", "Interval (s)", number("interval_seconds"))}
+          {field("timeout_ms", "Timeout (ms)", number("timeout_ms"))}
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={input.enabled} onChange={(event) => set("enabled", event.target.checked)} />
+          Enabled: probe on schedule
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={input.alerts_enabled}
+            onChange={(event) => set("alerts_enabled", event.target.checked)}
+          />
+          Alerts: open incidents and notify channels
+        </label>
+        <div className="row">
+          {field("failure_threshold", "Failures to open an incident", number("failure_threshold"))}
+          {field("recovery_threshold", "Successes to resolve it", number("recovery_threshold"))}
+        </div>
+        <ErrorNotice error={failure} />
+        <div className="actions">
+          <button type="submit" disabled={busy}>
+            {busy ? "Saving…" : id ? "Save" : "Create monitor"}
+          </button>
+          <Link to={id ? `/monitors/${id}` : "/"}>Cancel</Link>
+        </div>
+      </form>
+    </section>
+  );
+}

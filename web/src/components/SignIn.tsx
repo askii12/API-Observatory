@@ -51,7 +51,7 @@ export function SignIn() {
           {busy ? "Checking…" : "Sign in"}
         </button>
         <p className="hint">
-          Use a <strong>viewer</strong> key: the dashboard only reads. The key is kept in this tab
+          Use a <strong>viewer</strong> key to look, an <strong>admin</strong> key to change monitors. The key is kept in this tab
           until you close it. Create one with <code>api create-key -name dashboard -role viewer</code>.
         </p>
       </form>

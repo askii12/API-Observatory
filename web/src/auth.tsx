@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { ApiClient } from "./api/client";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ApiClient, ApiError } from "./api/client";
+import type { Role } from "./api/types";
 
 // The key lives in sessionStorage: it is gone when the tab closes and other
 // tabs do not see it (ADR-0007).
@@ -7,6 +8,9 @@ const STORAGE_KEY = "observatory.apiKey";
 
 interface Auth {
   client: ApiClient | null;
+  // What the key may do; undefined while it is being found out. The API
+  // enforces roles anyway: this only decides which actions to show.
+  role: Role | undefined;
   // Checks the key against the API and keeps it. Rejects with an Error for
   // text that is not a key, and with an ApiError when the API refuses it.
   signIn(key: string): Promise<void>;
@@ -43,10 +47,22 @@ export function AuthProvider({
     [fetchFn],
   );
 
-  const value = useMemo<Auth>(
-    () => ({ client: key ? new ApiClient(key, fetchFn) : null, signIn, signOut }),
-    [key, fetchFn, signIn, signOut],
-  );
+  const client = useMemo(() => (key ? new ApiClient(key, fetchFn) : null), [key, fetchFn]);
+  const [role, setRole] = useState<Role>();
+
+  useEffect(() => {
+    setRole(undefined);
+    if (!client) return;
+    const controller = new AbortController();
+    client.role(controller.signal).then(setRole, (error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) signOut();
+      // Otherwise (API unreachable) no admin actions are shown; the pages
+      // report the error themselves.
+    });
+    return () => controller.abort();
+  }, [client, signOut]);
+
+  const value = useMemo<Auth>(() => ({ client, role, signIn, signOut }), [client, role, signIn, signOut]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

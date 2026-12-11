@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router";
-import { RANGES, type AnalyticsRange } from "../api/client";
+import { Link, useNavigate, useParams } from "react-router";
+import { ApiError, RANGES, type AnalyticsRange } from "../api/client";
+import { monitorInput } from "../api/types";
+import { useAuth } from "../auth";
 import { AvailabilityChart, LatencyChart } from "../components/charts";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { monitorState, StatusBadge } from "../components/StatusBadge";
@@ -14,6 +16,10 @@ function plural(count: number, one: string, many = `${one}s`): string {
 export function MonitorDetail() {
   const { id = "" } = useParams();
   const [range, setRange] = useState<AnalyticsRange>("24h");
+  const { client, role, signOut } = useAuth();
+  const navigate = useNavigate();
+  const [actionError, setActionError] = useState<ApiError>();
+  const [busy, setBusy] = useState(false);
 
   const overview = useApi(
     async (client, signal) => {
@@ -46,6 +52,35 @@ export function MonitorDetail() {
   }
 
   const { monitor, results, incidents } = overview.data;
+
+  // Runs a change, then shows its error or reloads the page data.
+  const act = async (change: () => Promise<void>) => {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      await change();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) signOut();
+      else if (error instanceof ApiError) setActionError(error);
+      else throw error;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleEnabled = () =>
+    act(async () => {
+      await client!.updateMonitor(monitor.id, { ...monitorInput(monitor), enabled: !monitor.enabled });
+      overview.reload();
+    });
+
+  const remove = () => {
+    if (!window.confirm(`Delete "${monitor.name}"? Its probe results and incidents are deleted too. This cannot be undone.`)) return;
+    void act(async () => {
+      await client!.deleteMonitor(monitor.id);
+      navigate("/");
+    });
+  };
   const open = incidents.some((incident) => incident.resolved_at === null);
   const metrics = analytics.data?.metrics;
 
@@ -57,7 +92,21 @@ export function MonitorDetail() {
       <header className="detail-header">
         <h2>{monitor.name}</h2>
         <StatusBadge state={monitorState(monitor.enabled, open, results[0]?.status)} />
+        {role === "admin" && (
+          <div className="toolbar">
+            <Link className="button" to={`/monitors/${monitor.id}/edit`}>
+              Edit
+            </Link>
+            <button type="button" disabled={busy} onClick={() => void toggleEnabled()}>
+              {monitor.enabled ? "Pause" : "Resume"}
+            </button>
+            <button type="button" className="danger" disabled={busy} onClick={remove}>
+              Delete
+            </button>
+          </div>
+        )}
       </header>
+      <ErrorNotice error={actionError} />
       <p className="url">{monitor.url}</p>
       <p className="muted">
         Every {monitor.interval_seconds} s, timeout {monitor.timeout_ms} ms. Alerts{" "}

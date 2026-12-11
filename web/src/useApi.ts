@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ApiClient } from "./api/client";
 import { ApiError } from "./api/client";
 import { useAuth } from "./auth";
@@ -7,6 +7,8 @@ export interface ApiState<T> {
   data: T | undefined;
   error: ApiError | undefined;
   loading: boolean;
+  // Loads again now, e.g. after a change.
+  reload(): void;
 }
 
 // useApi loads data with the signed-in client, reloads it every refreshMs
@@ -18,7 +20,9 @@ export function useApi<T>(
   refreshMs = 30_000,
 ): ApiState<T> {
   const { client, signOut } = useAuth();
-  const [state, setState] = useState<ApiState<T>>({ data: undefined, error: undefined, loading: true });
+  const [state, setState] = useState<Omit<ApiState<T>, "reload">>({ data: undefined, error: undefined, loading: true });
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
     if (!client) return;
@@ -51,7 +55,7 @@ export function useApi<T>(
       if (timer) clearInterval(timer);
     };
     // load is recreated on each render; deps say when it really changes.
-  }, [client, signOut, refreshMs, ...deps]);
+  }, [client, signOut, refreshMs, version, ...deps]);
 
-  return state;
+  return { ...state, reload };
 }

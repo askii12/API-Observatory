@@ -9,7 +9,7 @@ type Handler = (url: URL, init?: RequestInit) => { status: number; body: unknown
 
 // fakeFetch answers requests by path from routes; unknown paths are 404.
 // It records every call so tests can check headers.
-export function fakeFetch(routes: Record<string, Handler | unknown>) {
+export function fakeFetch(routes: Record<string, Handler | object>) {
   const calls: { url: URL; init?: RequestInit }[] = [];
   const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
@@ -20,7 +20,8 @@ export function fakeFetch(routes: Record<string, Handler | unknown>) {
     }
     const { status, body } =
       typeof route === "function" ? (route as Handler)(url, init) : { status: 200, body: route };
-    return new Response(JSON.stringify(body), { status });
+    // 204 must have no body.
+    return new Response(status === 204 ? null : JSON.stringify(body), { status });
   }) as typeof fetch;
   return Object.assign(fn, { calls });
 }

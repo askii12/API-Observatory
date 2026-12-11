@@ -3,6 +3,7 @@ import { useAuth } from "./auth";
 import { SignIn } from "./components/SignIn";
 import { Incidents } from "./pages/Incidents";
 import { MonitorDetail } from "./pages/MonitorDetail";
+import { MonitorFormPage } from "./pages/MonitorForm";
 import { MonitorList } from "./pages/MonitorList";
 
 export function App() {
@@ -27,7 +28,9 @@ export function App() {
         <Routes>
           <Route path="/" element={<MonitorList />} />
           <Route path="/incidents" element={<Incidents />} />
+          <Route path="/monitors/new" element={<MonitorFormPage />} />
           <Route path="/monitors/:id" element={<MonitorDetail />} />
+          <Route path="/monitors/:id/edit" element={<MonitorFormPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

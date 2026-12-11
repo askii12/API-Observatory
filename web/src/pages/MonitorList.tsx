@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { useAuth } from "../auth";
 import type { Incident, Monitor, ProbeResult } from "../api/types";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { monitorState, StatusBadge, type MonitorState } from "../components/StatusBadge";
@@ -15,6 +16,7 @@ interface Row {
 const ORDER: Record<MonitorState, number> = { down: 0, failing: 1, pending: 2, up: 3, paused: 4 };
 
 export function MonitorList() {
+  const { role } = useAuth();
   const { data, error, loading } = useApi(async (client, signal) => {
     const [monitors, open] = await Promise.all([
       client.listMonitors(signal),
@@ -37,11 +39,20 @@ export function MonitorList() {
 
   return (
     <section>
-      <h2>Monitors</h2>
+      <header className="detail-header">
+        <h2>Monitors</h2>
+        {role === "admin" && (
+          <div className="toolbar">
+            <Link className="button primary" to="/monitors/new">
+              New monitor
+            </Link>
+          </div>
+        )}
+      </header>
       <ErrorNotice error={error} />
       {loading && !data && <p className="muted">Loading…</p>}
       {data && data.length === 0 && (
-        <p className="muted">No monitors yet. Create one through the API.</p>
+        <p className="muted">No monitors yet.</p>
       )}
       {data && data.length > 0 && (
         <table>

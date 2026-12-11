@@ -1,4 +1,4 @@
-import type { Analytics, Incident, Monitor, Page, ProbeResult } from "./types";
+import type { Analytics, Incident, Monitor, MonitorInput, Page, ProbeResult, Role } from "./types";
 
 // ApiError carries the HTTP status, so callers can tell a revoked key (401)
 // from a missing permission (403) or a missing resource (404).
@@ -23,12 +23,22 @@ export class ApiClient {
     this.fetchFn = fetchFn;
   }
 
-  private async get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  private get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>("GET", path, undefined, signal);
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     let response: Response;
     try {
       response = await this.fetchFn(path, {
+        method,
         // The key goes only in this header, never in a URL.
-        headers: { Authorization: `Bearer ${this.key}`, Accept: "application/json" },
+        headers: {
+          Authorization: `Bearer ${this.key}`,
+          Accept: "application/json",
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
         signal,
       });
     } catch (error) {
@@ -46,7 +56,32 @@ export class ApiClient {
       }
       throw new ApiError(response.status, message);
     }
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
+  }
+
+  // role finds what the key may do with an admin-only endpoint: listing
+  // API keys succeeds for admin keys and is refused (403) for viewers.
+  async role(signal?: AbortSignal): Promise<Role> {
+    try {
+      await this.get<unknown>("/api/v1/api-keys", signal);
+      return "admin";
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403) return "viewer";
+      throw error;
+    }
+  }
+
+  createMonitor(input: MonitorInput) {
+    return this.request<Monitor>("POST", "/api/v1/monitors", input);
+  }
+
+  updateMonitor(id: string, input: MonitorInput) {
+    return this.request<Monitor>("PUT", `/api/v1/monitors/${encodeURIComponent(id)}`, input);
+  }
+
+  deleteMonitor(id: string) {
+    return this.request<void>("DELETE", `/api/v1/monitors/${encodeURIComponent(id)}`);
   }
 
   listMonitors(signal?: AbortSignal) {

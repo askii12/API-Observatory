@@ -80,3 +80,24 @@ export interface Analytics {
   latency_timeline: LatencyBucket[];
   bucket: string;
 }
+
+export type Role = "admin" | "viewer";
+
+// The body of POST and PUT /api/v1/monitors. The dashboard always sends
+// every field, so a PUT never relies on server-side defaults.
+export interface MonitorInput {
+  name: string;
+  url: string;
+  interval_seconds: number;
+  timeout_ms: number;
+  enabled: boolean;
+  alerts_enabled: boolean;
+  failure_threshold: number;
+  recovery_threshold: number;
+}
+
+export function monitorInput(monitor: Monitor): MonitorInput {
+  const { name, url, interval_seconds, timeout_ms, enabled, alerts_enabled, failure_threshold, recovery_threshold } =
+    monitor;
+  return { name, url, interval_seconds, timeout_ms, enabled, alerts_enabled, failure_threshold, recovery_threshold };
+}

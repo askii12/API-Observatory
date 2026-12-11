@@ -37,7 +37,7 @@ flowchart LR
 
 ### Web dashboard
 - Static React + TypeScript app in `web/`, served by its own nginx container that also proxies `/api` to the API, so the browser sees one origin (ADR-0007).
-- Read-only views over the public API; signs in with an API key kept in `sessionStorage`.
+- Views over the public API, plus monitor changes for `admin` keys; signs in with an API key kept in `sessionStorage`.
 
 ### Worker process
 - Finds monitors due for execution.

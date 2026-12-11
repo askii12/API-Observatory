@@ -29,7 +29,7 @@ API Observatory is a self-hosted API observability platform for monitoring HTTP 
 | Cache / queue | Redis | Deferred; introduce when needed |
 | Metrics | Prometheus | Platform metrics and scrape target |
 | Instrumentation | OpenTelemetry | Traces and metrics instrumentation |
-| Frontend | React + TypeScript | Read-only dashboard ([web/README.md](web/README.md)) |
+| Frontend | React + TypeScript | Dashboard: monitors, charts, incidents ([web/README.md](web/README.md)) |
 | Local environment | Docker Compose | PostgreSQL and supporting services |
 | CI | GitHub Actions | Formatting, tests, build |
 
@@ -93,7 +93,7 @@ All variables, defaults and validation rules: [internal/config/README.md](intern
 docker compose --profile app up -d --build
 ```
 
-This builds the API, worker and dashboard images and starts them with PostgreSQL; the API listens on `http://localhost:8080` and the dashboard on `http://localhost:8081` (sign in with a `viewer` key). Add `--profile monitoring` to also start Prometheus on `http://localhost:9090` and Jaeger on `http://localhost:16686` ([deploy/prometheus/README.md](deploy/prometheus/README.md)). Create the first key with `docker compose exec api /app/api create-key -name ops -role admin`. Without `--profile app`, Compose starts only PostgreSQL, as in the steps above. Stop with `docker compose --profile app down`. Details: [deploy/docker/README.md](deploy/docker/README.md).
+This builds the API, worker and dashboard images and starts them with PostgreSQL; the API listens on `http://localhost:8080` and the dashboard on `http://localhost:8081` (sign in with a `viewer` key to look, an `admin` key to change monitors). Add `--profile monitoring` to also start Prometheus on `http://localhost:9090` and Jaeger on `http://localhost:16686` ([deploy/prometheus/README.md](deploy/prometheus/README.md)). Create the first key with `docker compose exec api /app/api create-key -name ops -role admin`. Without `--profile app`, Compose starts only PostgreSQL, as in the steps above. Stop with `docker compose --profile app down`. Details: [deploy/docker/README.md](deploy/docker/README.md).
 
 ## Development commands
 
