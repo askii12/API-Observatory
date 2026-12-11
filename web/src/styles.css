@@ -167,3 +167,4 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 4
 .burn-alerts { list-style: none; margin: 0 0 0.75rem; padding: 0; display: grid; gap: 0.4rem; }
 .burn-alerts li { padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid var(--border); border-left: 4px solid var(--warn); background: var(--surface); }
 .burn-alerts li.bad { border-left-color: var(--bad); }
+.anomaly { margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid var(--border); border-left: 4px solid var(--warn); background: var(--surface); }

@@ -28,8 +28,8 @@ export interface ProbeResult {
   checked_at: string;
 }
 
-// The rule that opened an incident (ADR-0009).
-export type IncidentKind = "down" | "slo_burn_fast" | "slo_burn_slow";
+// The rule that opened an incident (ADR-0004, ADR-0009, ADR-0010).
+export type IncidentKind = "down" | "slo_burn_fast" | "slo_burn_slow" | "latency_anomaly";
 
 export interface Incident {
   id: string;

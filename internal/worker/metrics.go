@@ -10,24 +10,26 @@ import (
 // Metrics holds the worker's Prometheus collectors. Labels never identify a
 // monitor (ADR-0003); per-monitor results are stored in PostgreSQL.
 type Metrics struct {
-	claimed       prometheus.Counter
-	claimErrors   prometheus.Counter
-	failures      *prometheus.CounterVec
-	discarded     prometheus.Counter
-	inFlight      prometheus.Gauge
-	lastPoll      prometheus.Gauge
-	probes        *prometheus.CounterVec
-	probeDuration prometheus.Histogram
-	incidents     *prometheus.CounterVec
-	burnRuns      *prometheus.CounterVec
-	burnDuration  prometheus.Histogram
+	claimed           prometheus.Counter
+	claimErrors       prometheus.Counter
+	failures          *prometheus.CounterVec
+	discarded         prometheus.Counter
+	inFlight          prometheus.Gauge
+	lastPoll          prometheus.Gauge
+	probes            *prometheus.CounterVec
+	probeDuration     prometheus.Histogram
+	incidents         *prometheus.CounterVec
+	ruleRuns          *prometheus.CounterVec
+	ruleDuration      prometheus.Histogram
+	baselineRefreshes *prometheus.CounterVec
+	baselineDuration  prometheus.Histogram
 }
 
 // Results for observatory_worker_burn_rate_runs_total.
 const (
-	burnRunCompleted = "completed"
-	burnRunSkipped   = "skipped"
-	burnRunError     = "error"
+	ruleRunCompleted = "completed"
+	ruleRunSkipped   = "skipped"
+	ruleRunError     = "error"
 )
 
 // Reasons for observatory_worker_monitor_failures_total.
@@ -98,18 +100,31 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Name:      "incidents_total",
 			Help:      "Incident changes by kind (down, slo_burn_fast, slo_burn_slow) and transition (opened, resolved).",
 		}, []string{"kind", "transition"}),
-		burnRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
+		ruleRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
 			Subsystem: subsystem,
-			Name:      "burn_rate_runs_total",
-			Help:      "Burn-rate evaluation rounds: completed, skipped (another worker holds the lock) or error.",
+			Name:      "rule_runs_total",
+			Help:      "Rule evaluation rounds (burn rates, latency anomalies): completed, skipped (another worker holds the lock) or error.",
 		}, []string{"result"}),
-		burnDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+		ruleDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: metrics.Namespace,
 			Subsystem: subsystem,
-			Name:      "burn_rate_run_duration_seconds",
-			Help:      "Duration of completed burn-rate evaluation rounds.",
+			Name:      "rule_run_duration_seconds",
+			Help:      "Duration of completed rule evaluation rounds.",
 			Buckets:   []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+		}),
+		baselineRefreshes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "latency_baseline_refreshes_total",
+			Help:      "Hourly latency baseline refreshes: completed or error.",
+		}, []string{"result"}),
+		baselineDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "latency_baseline_refresh_duration_seconds",
+			Help:      "Duration of completed latency baseline refreshes.",
+			Buckets:   []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
 		}),
 	}
 
@@ -126,8 +141,11 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.incidents.WithLabelValues(string(kind), string(transition))
 		}
 	}
-	for _, result := range []string{burnRunCompleted, burnRunSkipped, burnRunError} {
-		m.burnRuns.WithLabelValues(result)
+	for _, result := range []string{ruleRunCompleted, ruleRunSkipped, ruleRunError} {
+		m.ruleRuns.WithLabelValues(result)
+	}
+	for _, result := range []string{ruleRunCompleted, ruleRunError} {
+		m.baselineRefreshes.WithLabelValues(result)
 	}
 
 	if registerer != nil {
@@ -141,8 +159,10 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.probes,
 			m.probeDuration,
 			m.incidents,
-			m.burnRuns,
-			m.burnDuration,
+			m.ruleRuns,
+			m.ruleDuration,
+			m.baselineRefreshes,
+			m.baselineDuration,
 		)
 	}
 

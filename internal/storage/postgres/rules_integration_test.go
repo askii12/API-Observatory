@@ -38,7 +38,7 @@ func candidateFor(t *testing.T, candidates []domain.BurnCandidate, monitorID str
 
 func TestBurnRateListCandidates(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
-	store := NewBurnRateStore(db)
+	store := NewRuleStore(db)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -74,7 +74,7 @@ func TestBurnRateListCandidates(t *testing.T) {
 		insertCheck(t, db, rare.ID, now.Add(-c.age), c.status)
 	}
 
-	candidates, err := store.ListCandidates(ctx, now)
+	candidates, err := store.ListBurnCandidates(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestBurnRateListCandidates(t *testing.T) {
 
 func TestBurnRateApply(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
-	store := NewBurnRateStore(db)
+	store := NewRuleStore(db)
 	channels := NewNotificationChannelRepository(db)
 	ctx := context.Background()
 
@@ -118,7 +118,7 @@ func TestBurnRateApply(t *testing.T) {
 	monitor := createAlertingMonitor(t, repo, true, 3, 1)
 	openedAt := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
-	open := domain.BurnDecision{
+	open := domain.RuleDecision{
 		MonitorID: monitor.ID, Kind: domain.IncidentKindSLOBurnFast, Transition: domain.IncidentOpened,
 		FailureCount: 7, Description: "burn rate ×20.0 over 1h, ×30.0 over 5m (SLO 99.9%)",
 	}
@@ -151,7 +151,7 @@ func TestBurnRateApply(t *testing.T) {
 		t.Errorf("incident = %+v", got)
 	}
 
-	resolve := domain.BurnDecision{MonitorID: monitor.ID, Kind: domain.IncidentKindSLOBurnFast, Transition: domain.IncidentResolved}
+	resolve := domain.RuleDecision{MonitorID: monitor.ID, Kind: domain.IncidentKindSLOBurnFast, Transition: domain.IncidentResolved}
 	resolved, err := store.Apply(ctx, resolve, openedAt.Add(20*time.Minute))
 	if err != nil || resolved.Transition != domain.IncidentResolved || resolved.IncidentID != change.IncidentID {
 		t.Fatalf("resolve = %+v, %v", resolved, err)
@@ -180,7 +180,7 @@ func TestBurnRateApply(t *testing.T) {
 	if reopened, err := store.Apply(ctx, open, openedAt.Add(time.Hour)); err != nil || reopened.Transition != domain.IncidentOpened || reopened.IncidentID == change.IncidentID {
 		t.Errorf("reopen = %+v, %v; want a new incident", reopened, err)
 	}
-	if _, err := store.Apply(ctx, domain.BurnDecision{MonitorID: "00000000-0000-0000-0000-000000000000", Kind: domain.IncidentKindSLOBurnFast, Transition: domain.IncidentOpened, FailureCount: 3}, openedAt); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := store.Apply(ctx, domain.RuleDecision{MonitorID: "00000000-0000-0000-0000-000000000000", Kind: domain.IncidentKindSLOBurnFast, Transition: domain.IncidentOpened, FailureCount: 3}, openedAt); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("unknown monitor: err = %v, want ErrNotFound", err)
 	}
 }
@@ -194,7 +194,7 @@ func TestRecordIgnoresBurnRateIncidents(t *testing.T) {
 	monitor := createAlertingMonitor(t, repo, true, 1, 1)
 	start := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
-	if _, err := NewBurnRateStore(db).Apply(ctx, domain.BurnDecision{
+	if _, err := NewRuleStore(db).Apply(ctx, domain.RuleDecision{
 		MonitorID: monitor.ID, Kind: domain.IncidentKindSLOBurnFast, Transition: domain.IncidentOpened, FailureCount: 3,
 	}, start); err != nil {
 		t.Fatal(err)

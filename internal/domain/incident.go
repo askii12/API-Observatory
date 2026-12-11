@@ -23,10 +23,12 @@ const (
 	// budget burns too fast (BurnLevels).
 	IncidentKindSLOBurnFast IncidentKind = "slo_burn_fast"
 	IncidentKindSLOBurnSlow IncidentKind = "slo_burn_slow"
+	// IncidentKindLatencyAnomaly: latency far above its baseline (ADR-0010).
+	IncidentKindLatencyAnomaly IncidentKind = "latency_anomaly"
 )
 
 // IncidentKinds lists every kind.
-var IncidentKinds = []IncidentKind{IncidentKindDown, IncidentKindSLOBurnFast, IncidentKindSLOBurnSlow}
+var IncidentKinds = []IncidentKind{IncidentKindDown, IncidentKindSLOBurnFast, IncidentKindSLOBurnSlow, IncidentKindLatencyAnomaly}
 
 // Incident is a period during which a monitor broke one of its rules. A
 // down incident opens after FailureThreshold consecutive failed probes and

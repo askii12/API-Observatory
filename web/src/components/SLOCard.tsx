@@ -42,7 +42,7 @@ export function SLOCard({ monitorId }: { monitorId: string }) {
         client.getSLO(monitorId, signal),
         client.listOpenMonitorIncidents(monitorId, signal),
       ]);
-      return { report, burning: open.data.filter((i) => i.kind !== "down" && i.resolved_at === null) };
+      return { report, burning: open.data.filter((i) => i.kind.startsWith("slo_burn") && i.resolved_at === null) };
     },
     [monitorId],
     60_000,

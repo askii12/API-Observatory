@@ -10,30 +10,30 @@ import (
 	"github.com/askii12/api-observatory/internal/domain"
 )
 
-// BurnRateStore is the database side of the burn-rate alert loop
-// (ADR-0009).
-type BurnRateStore struct {
+// RuleStore is the database side of the worker's rule loop: SLO burn rates
+// (ADR-0009) and latency anomalies (ADR-0010, anomaly.go).
+type RuleStore struct {
 	db *sql.DB
 }
 
-func NewBurnRateStore(db *sql.DB) *BurnRateStore {
-	return &BurnRateStore{db: db}
+func NewRuleStore(db *sql.DB) *RuleStore {
+	return &RuleStore{db: db}
 }
 
-// burnRateLockKey identifies the burn-rate loop's advisory lock.
-const burnRateLockKey int64 = 0x0b5e_7e7e_0009
+// ruleLockKey identifies the rule loop's advisory lock.
+const ruleLockKey int64 = 0x0b5e_7e7e_0009
 
-// TryLock takes the burn-rate loop's lock; ok is false if another worker
+// TryLock takes the rule loop's lock; ok is false if another worker
 // holds it. See RetentionStore.TryLock.
-func (s *BurnRateStore) TryLock(ctx context.Context) (unlock func(), ok bool, err error) {
-	return tryAdvisoryLock(ctx, s.db, burnRateLockKey)
+func (s *RuleStore) TryLock(ctx context.Context) (unlock func(), ok bool, err error) {
+	return tryAdvisoryLock(ctx, s.db, ruleLockKey)
 }
 
 // ListCandidates returns the monitors to evaluate at now, with their checks
 // in each level's windows ending at now: monitors with an SLO and alerts, and
 // monitors with an open burn-rate incident (which may need resolving). One
 // query counts all windows, through the (monitor_id, checked_at) index.
-func (s *BurnRateStore) ListCandidates(ctx context.Context, now time.Time) ([]domain.BurnCandidate, error) {
+func (s *RuleStore) ListBurnCandidates(ctx context.Context, now time.Time) ([]domain.BurnCandidate, error) {
 	args := []any{now, domain.MaxBurnWindow.Seconds()}
 	columns := ""
 	for _, level := range domain.BurnLevels {
@@ -117,15 +117,16 @@ func (s *BurnRateStore) ListCandidates(ctx context.Context, now time.Time) ([]do
 	return candidates, nil
 }
 
-// Apply opens or resolves a burn-rate incident at the given time and queues
+// Apply opens or resolves a rule incident (burn rate or latency anomaly) at
+// the given time and queues
 // its notifications, in one transaction that locks the monitor row like
 // ProbeResultRepository.Record. It re-checks the incident under the lock:
 // opening when one is already open, or resolving when none is, changes
 // nothing. It returns ErrNotFound if the monitor no longer exists.
-func (s *BurnRateStore) Apply(ctx context.Context, d domain.BurnDecision, at time.Time) (change domain.IncidentChange, err error) {
+func (s *RuleStore) Apply(ctx context.Context, d domain.RuleDecision, at time.Time) (change domain.IncidentChange, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return domain.IncidentChange{}, fmt.Errorf("begin burn-rate transaction: %w", err)
+		return domain.IncidentChange{}, fmt.Errorf("begin rule transaction: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -136,7 +137,7 @@ func (s *BurnRateStore) Apply(ctx context.Context, d domain.BurnDecision, at tim
 	var locked string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM monitors WHERE id = $1 FOR UPDATE`, d.MonitorID).Scan(&locked)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
-		return domain.IncidentChange{}, fmt.Errorf("apply burn rate: monitor %s: %w", d.MonitorID, domain.ErrNotFound)
+		return domain.IncidentChange{}, fmt.Errorf("apply %s rule: monitor %s: %w", d.Kind, d.MonitorID, domain.ErrNotFound)
 	}
 	if err != nil {
 		return domain.IncidentChange{}, fmt.Errorf("lock monitor: %w", err)
@@ -148,7 +149,7 @@ func (s *BurnRateStore) Apply(ctx context.Context, d domain.BurnDecision, at tim
 		WHERE monitor_id = $1 AND kind = $2 AND resolved_at IS NULL
 	`, d.MonitorID, string(d.Kind)).Scan(&openID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return domain.IncidentChange{}, fmt.Errorf("find open burn-rate incident: %w", err)
+		return domain.IncidentChange{}, fmt.Errorf("find open %s incident: %w", d.Kind, err)
 	}
 
 	switch {
@@ -159,14 +160,14 @@ func (s *BurnRateStore) Apply(ctx context.Context, d domain.BurnDecision, at tim
 			RETURNING id
 		`, d.MonitorID, string(d.Kind), at, d.FailureCount, d.Description).Scan(&change.IncidentID)
 		if err != nil {
-			return domain.IncidentChange{}, fmt.Errorf("open burn-rate incident: %w", err)
+			return domain.IncidentChange{}, fmt.Errorf("open %s incident: %w", d.Kind, err)
 		}
 	case d.Transition == domain.IncidentResolved && openID.Valid:
 		change.IncidentID = openID.String
 		if _, err = tx.ExecContext(ctx, `
 			UPDATE incidents SET resolved_at = GREATEST(opened_at, $2) WHERE id = $1
 		`, change.IncidentID, at); err != nil {
-			return domain.IncidentChange{}, fmt.Errorf("resolve burn-rate incident: %w", err)
+			return domain.IncidentChange{}, fmt.Errorf("resolve %s incident: %w", d.Kind, err)
 		}
 	default:
 		_ = tx.Rollback()
@@ -178,7 +179,7 @@ func (s *BurnRateStore) Apply(ctx context.Context, d domain.BurnDecision, at tim
 		return domain.IncidentChange{}, err
 	}
 	if err = tx.Commit(); err != nil {
-		return domain.IncidentChange{}, fmt.Errorf("commit burn-rate transaction: %w", err)
+		return domain.IncidentChange{}, fmt.Errorf("commit rule transaction: %w", err)
 	}
 	return change, nil
 }

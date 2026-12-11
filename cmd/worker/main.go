@@ -111,9 +111,9 @@ func run() error {
 		logger,
 	))
 
-	burnRate, err := worker.NewBurnRateEvaluator(postgres.NewBurnRateStore(db), logger, workerMetrics)
+	rules, err := worker.NewRuleEvaluator(postgres.NewRuleStore(db), logger, workerMetrics)
 	if err != nil {
-		return fmt.Errorf("create burn-rate evaluator: %w", err)
+		return fmt.Errorf("create rule evaluator: %w", err)
 	}
 
 	handler, err := worker.NewProbeHandler(
@@ -173,13 +173,13 @@ func run() error {
 		"log_level", cfg.Log.Level.String(),
 	)
 
-	// The notifier, the pruner and the burn-rate loop stop with the same
+	// The notifier, the pruner and the rule loop stop with the same
 	// signal. In-flight
 	// deliveries finish within notify.DefaultTimeout, inside ShutdownTimeout;
 	// a DELETE in progress is cancelled and rolled back.
 	var background sync.WaitGroup
 	background.Go(func() { notifier.Run(ctx) })
-	background.Go(func() { burnRate.Run(ctx) })
+	background.Go(func() { rules.Run(ctx) })
 	background.Go(func() { pruner.Run(ctx) })
 
 	err = monitorWorker.Run(ctx)

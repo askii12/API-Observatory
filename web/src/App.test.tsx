@@ -136,6 +136,34 @@ describe("App", () => {
     );
   });
 
+  it("shows an open latency anomaly above the latency chart, not as Down", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const anomaly = {
+      id: "i9", monitor_id: "m1", kind: "latency_anomaly", opened_at: new Date().toISOString(), resolved_at: null,
+      failure_count: 15, last_error: "median latency 850 ms over 15m, usual 120 ms (σ 15 ms)",
+    };
+    renderApp(
+      <App />,
+      fakeFetch({
+        "/api/v1/monitors/m1": monitor("m1", "alpha"),
+        "/api/v1/monitors/m1/results": { data: [result("m1", "success")], limit: 20, offset: 0 },
+        "/api/v1/monitors/m1/incidents": { data: [anomaly], limit: 100, offset: 0 },
+        "/api/v1/monitors/m1/analytics": {
+          metrics: { monitor_id: "m1", from: "", to: "", total_checks: 0, success_checks: 0, failed_checks: 0, success_rate: null, latency: null },
+          availability_timeline: [],
+          latency_timeline: [],
+          bucket: "15m0s",
+        },
+      }),
+      "/monitors/m1",
+    );
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("Latency anomaly");
+    expect(notice).toHaveTextContent("usual 120 ms");
+    expect(screen.getByText("Up", { selector: ".badge" })).toBeInTheDocument();
+  });
+
   it("reports an unknown monitor", async () => {
     sessionStorage.setItem("observatory.apiKey", VALID_KEY);
     renderApp(<App />, fakeFetch({}), "/monitors/missing");

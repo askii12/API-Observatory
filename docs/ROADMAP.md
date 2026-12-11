@@ -49,5 +49,5 @@ Status as of 2026-12-10: M0–M3 are done. Notes in italics record where the imp
 ## M6 — Advanced capabilities
 - [ ] Multi-location probes
 - [x] SLO and error-budget views — *availability over a rolling 28 days, burn rates for 1 h–72 h, shown on the monitor page (ADR-0008); burn-rate alerts as incidents, fast and slow levels (ADR-0009)*
-- [ ] Anomaly detection
+- [x] Anomaly detection — *latency against a 7-day median and MAD baseline, as `latency_anomaly` incidents (ADR-0010)*
 - [ ] AI-assisted incident summaries

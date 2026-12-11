@@ -78,8 +78,9 @@ type BurnCandidate struct {
 	Open map[IncidentKind]bool
 }
 
-// BurnDecision is a change the burn-rate loop makes to one incident.
-type BurnDecision struct {
+// RuleDecision is a change the rule loop makes to one incident: a burn rate
+// (ADR-0009) or a latency anomaly (ADR-0010).
+type RuleDecision struct {
 	MonitorID  string
 	Kind       IncidentKind
 	Transition IncidentTransition
@@ -91,8 +92,8 @@ type BurnDecision struct {
 // EvaluateBurn decides which of a monitor's burn-rate incidents open or
 // resolve. A level that does not fire resolves its open incident; that
 // includes a monitor that lost its SLO or alerts, or has no recent checks.
-func EvaluateBurn(c BurnCandidate) []BurnDecision {
-	var decisions []BurnDecision
+func EvaluateBurn(c BurnCandidate) []RuleDecision {
+	var decisions []RuleDecision
 	for i, level := range BurnLevels {
 		var counts BurnCounts
 		if i < len(c.Counts) {
@@ -103,7 +104,7 @@ func EvaluateBurn(c BurnCandidate) []BurnDecision {
 
 		switch {
 		case fires && !open:
-			decisions = append(decisions, BurnDecision{
+			decisions = append(decisions, RuleDecision{
 				MonitorID:    c.MonitorID,
 				Kind:         level.Kind,
 				Transition:   IncidentOpened,
@@ -111,7 +112,7 @@ func EvaluateBurn(c BurnCandidate) []BurnDecision {
 				Description:  describeBurn(level, *c.SLOTarget, counts, time.Duration(c.IntervalSeconds)*time.Second),
 			})
 		case !fires && open:
-			decisions = append(decisions, BurnDecision{MonitorID: c.MonitorID, Kind: level.Kind, Transition: IncidentResolved})
+			decisions = append(decisions, RuleDecision{MonitorID: c.MonitorID, Kind: level.Kind, Transition: IncidentResolved})
 		}
 	}
 	return decisions

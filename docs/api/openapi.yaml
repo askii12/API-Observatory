@@ -1347,27 +1347,30 @@ components:
         opened_at:
           type: string
           format: date-time
-          description: When the probe that opened a down incident ran, or when the burn-rate evaluation opened one.
+          description: When the probe that opened a down incident ran, or when the rule evaluation opened one.
         resolved_at:
           type: [string, "null"]
           format: date-time
-          description: When it was resolved, by a probe or the burn-rate evaluation; null while open.
+          description: When it was resolved, by a probe or the rule evaluation; null while open.
         failure_count:
           type: integer
-          description: When the incident opened, the consecutive failures (down) or the failed checks in the level's long window (burn rate).
+          description: When the incident opened, the consecutive failures (down), the failed checks in the level's long window (burn rate), or the recent checks compared (latency anomaly).
         last_error:
           type: [string, "null"]
-          description: For down, the error of the latest failed probe while the incident was open; for burn rate, the burn rates that opened it.
+          description: For down, the error of the latest failed probe while the incident was open; otherwise what opened it (burn rates, or recent against usual latency).
 
     IncidentKind:
       type: string
-      enum: [down, slo_burn_fast, slo_burn_slow]
+      enum: [down, slo_burn_fast, slo_burn_slow, latency_anomaly]
       description: |
         The rule that opened the incident. `down`: `failure_threshold`
         consecutive failed probes (ADR-0004). `slo_burn_fast` and
         `slo_burn_slow`: the SLO error budget burns at ×14.4 over 1 h and
         5 min, or ×6 over 6 h and 30 min; the short window stretches to three
         check intervals, and at least 3 failed checks are needed (ADR-0009).
+        `latency_anomaly`: the median latency of recent successful checks is
+        at least 6σ, 1.5 times and 100 ms above its 7-day baseline; it resolves
+        below 3σ, 1.25 times or 50 ms (ADR-0010).
 
     IncidentPage:
       type: object

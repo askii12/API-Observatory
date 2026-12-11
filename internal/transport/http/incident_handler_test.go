@@ -138,6 +138,7 @@ func TestListIncidentsKindFilter(t *testing.T) {
 		"?kind=down":                      domain.IncidentKindDown,
 		"?kind=slo_burn_fast":             domain.IncidentKindSLOBurnFast,
 		"?status=open&kind=slo_burn_slow": domain.IncidentKindSLOBurnSlow,
+		"?kind=latency_anomaly":           domain.IncidentKindLatencyAnomaly,
 	} {
 		incidents := &mockIncidentRepository{}
 		server := newIncidentServer(&mockMonitorRepository{}, incidents)

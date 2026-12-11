@@ -24,12 +24,15 @@ export function MonitorDetail() {
 
   const overview = useApi(
     async (client, signal) => {
-      const [monitor, results, incidents] = await Promise.all([
+      const [monitor, results, incidents, open] = await Promise.all([
         client.getMonitor(id, signal),
         client.listResults(id, 20, signal),
         client.listMonitorIncidents(id, 10, signal),
+        client.listOpenMonitorIncidents(id, signal),
       ]);
-      return { monitor, results: results.data, incidents: incidents.data };
+      // A latency anomaly (ADR-0010) is shown above the latency chart.
+      const anomaly = open.data.find((incident) => incident.kind === "latency_anomaly" && incident.resolved_at === null);
+      return { monitor, results: results.data, incidents: incidents.data, anomaly };
     },
     [id],
   );
@@ -52,7 +55,7 @@ export function MonitorDetail() {
     );
   }
 
-  const { monitor, results, incidents } = overview.data;
+  const { monitor, results, incidents, anomaly } = overview.data;
 
   // Runs a change, then shows its error or reloads the page data.
   const act = async (change: () => Promise<void>) => {
@@ -155,6 +158,12 @@ export function MonitorDetail() {
           <h3>Availability</h3>
           <AvailabilityChart buckets={analytics.data.availability_timeline} />
           <h3>Latency</h3>
+          {anomaly && (
+            <p className="anomaly" role="status">
+              <strong>Latency anomaly</strong>, opened {formatRelative(anomaly.opened_at)}
+              {anomaly.last_error && <span className="muted">: {anomaly.last_error}</span>}
+            </p>
+          )}
           <LatencyChart buckets={analytics.data.latency_timeline} />
         </>
       )}
