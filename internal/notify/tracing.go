@@ -37,6 +37,7 @@ func (n *Notifier) traceDelivery(ctx context.Context, d domain.NotificationDeliv
 			attribute.Int("notification.attempt", d.Attempts+1),
 			attribute.String("incident.id", d.Incident.ID),
 			attribute.String("channel.id", d.ChannelID),
+			attribute.String("channel.type", string(d.ChannelType)),
 			attribute.String("worker.id", n.workerID),
 		),
 	)
@@ -58,8 +59,9 @@ func (n *Notifier) traceDelivery(ctx context.Context, d domain.NotificationDeliv
 	}
 }
 
-// traceSend wraps the webhook request in a client span. The request carries
-// no trace headers: receivers are third-party.
+// traceSend wraps the send (webhook, Slack or SMTP) in a client span; the
+// name stays "send webhook" so existing trace queries keep working. Requests
+// carry no trace headers: receivers are third-party.
 func (n *Notifier) traceSend(ctx context.Context, d domain.NotificationDelivery) error {
 	ctx, span := n.tracer.Start(ctx, "send webhook", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
@@ -72,7 +74,7 @@ func (n *Notifier) traceSend(ctx context.Context, d domain.NotificationDelivery)
 	}
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(codes.Error, "webhook delivery failed")
+		span.SetStatus(codes.Error, "delivery failed")
 	}
 	return err
 }

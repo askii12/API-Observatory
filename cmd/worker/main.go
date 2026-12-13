@@ -85,10 +85,16 @@ func run() error {
 
 	probeEngine := probe.NewHTTPProbe(nil)
 
-	// Webhook delivery reuses the probe's SSRF protection (ADR-0004).
+	// Webhook and Slack delivery reuse the probe's SSRF protection
+	// (ADR-0004, ADR-0014); email goes to the configured SMTP server.
 	notifier, err := notify.NewNotifier(
 		postgres.NewNotificationOutbox(db),
-		notify.NewWebhookSender(probeEngine.Client, notify.DefaultTimeout),
+		notify.NewSender(notify.Config{
+			Client:       probeEngine.Client,
+			Timeout:      notify.DefaultTimeout,
+			SMTP:         cfg.Notify.SMTP,
+			DashboardURL: cfg.Notify.DashboardURL,
+		}),
 		cfg.Worker.WorkerID,
 		cfg.Worker.PollInterval,
 		logger,

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -19,18 +20,36 @@ func NewNotificationChannelRepository(db *sql.DB) *NotificationChannelRepository
 
 // channelColumns lists the columns scanChannel reads, in its order. The
 // secret is not among them: only the notifier reads it.
-const channelColumns = `id, name, type, url, enabled, created_at, updated_at`
+const channelColumns = `id, name, type, url, enabled, created_at, updated_at, array_to_json(recipients)::text`
 
-func scanChannel(row rowScanner, channel *domain.NotificationChannel) error {
-	return row.Scan(
+func scanChannel(row rowScanner, channel *domain.NotificationChannel, extra ...any) error {
+	var recipients sql.NullString
+	dest := append([]any{
 		&channel.ID,
 		&channel.Name,
 		&channel.Type,
-		&channel.URL,
+		nullStringDest{&channel.URL},
 		&channel.Enabled,
 		&channel.CreatedAt,
 		&channel.UpdatedAt,
-	)
+		&recipients,
+	}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return err
+	}
+	return scanRecipients(recipients, &channel.Recipients)
+}
+
+// scanRecipients reads recipients selected as a JSON array; null stays nil.
+func scanRecipients(raw sql.NullString, recipients *[]string) error {
+	*recipients = nil
+	if !raw.Valid {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(raw.String), recipients); err != nil {
+		return fmt.Errorf("decode recipients: %w", err)
+	}
+	return nil
 }
 
 func (r *NotificationChannelRepository) Create(
@@ -38,13 +57,13 @@ func (r *NotificationChannelRepository) Create(
 	channel *domain.NotificationChannel,
 ) error {
 	const query = `
-		INSERT INTO notification_channels (name, type, url, secret, enabled)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO notification_channels (name, type, url, secret, enabled, recipients)
+		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6)
 		RETURNING ` + channelColumns
 
 	err := scanChannel(r.db.QueryRowContext(
 		ctx, query,
-		channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled,
+		channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled, recipientsArg(channel.Recipients),
 	), channel)
 	if err != nil {
 		return fmt.Errorf("create notification channel: %w", err)
@@ -110,13 +129,14 @@ func (r *NotificationChannelRepository) Update(
 			url = $4,
 			secret = COALESCE(NULLIF($5, ''), secret),
 			enabled = $6,
+			recipients = $7,
 			updated_at = NOW()
 		WHERE id = $1
 		RETURNING ` + channelColumns
 
 	err := scanChannel(r.db.QueryRowContext(
 		ctx, query,
-		channel.ID, channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled,
+		channel.ID, channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled, recipientsArg(channel.Recipients),
 	), channel)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return fmt.Errorf("notification channel %s: %w", channel.ID, domain.ErrNotFound)
@@ -157,11 +177,9 @@ func (r *NotificationChannelRepository) GetForDelivery(
 		WHERE id = $1`
 
 	var channel domain.NotificationChannel
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&channel.ID, &channel.Name, &channel.Type, &channel.URL,
-		&channel.Enabled, &channel.CreatedAt, &channel.UpdatedAt,
-		&channel.Secret,
-	)
+	var secret sql.NullString
+	err := scanChannel(r.db.QueryRowContext(ctx, query, id), &channel, &secret)
+	channel.Secret = secret.String
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return nil, fmt.Errorf("notification channel %s: %w", id, domain.ErrNotFound)
 	}
@@ -169,4 +187,12 @@ func (r *NotificationChannelRepository) GetForDelivery(
 		return nil, fmt.Errorf("get notification channel for delivery: %w", err)
 	}
 	return &channel, nil
+}
+
+// recipientsArg passes recipients as a text[] parameter; nil is NULL.
+func recipientsArg(recipients []string) any {
+	if recipients == nil {
+		return nil
+	}
+	return recipients
 }

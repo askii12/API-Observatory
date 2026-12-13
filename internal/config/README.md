@@ -51,6 +51,19 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 
 `WORKER_CONCURRENCY` should stay below the database pool size (currently 10 connections), since each probe writes its result. The notifier and the pruner use connections too; the pruner holds one for its lock while it runs.
 
+## Slack and email channels (API and worker)
+
+Both processes read these (ADR-0014): the worker delivers notifications, the API sends test events. Webhook and Slack channels need none of them.
+
+| Variable | Default | Description |
+|---|---|---|
+| `DASHBOARD_URL` | unset | Address of the dashboard, such as `https://observatory.example.com`. Slack and email messages then link to the monitor's page; unset, they carry no link |
+| `SMTP_HOST` | unset | SMTP server for email channels. Unset: email is off, every email delivery fails permanently with "SMTP is not configured", and the other `SMTP_*` variables are ignored |
+| `SMTP_PORT` | `587` | SMTP port |
+| `SMTP_TLS` | `starttls` | `starttls` (upgrade a plain connection, required), `tls` (implicit TLS, usually port 465) or `none` (no encryption: a local test server only, as credentials and messages travel in clear text) |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | unset | PLAIN authentication; set both or neither. The password is never logged or shown in errors |
+| `SMTP_FROM` | unset | Sender address, required with `SMTP_HOST`, such as `alerts@example.com` |
+
 ## Tracing (API and worker)
 
 Tracing is off unless an OTLP endpoint is set. The OpenTelemetry SDK reads the standard variables itself; the most useful:

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError } from "../api/client";
-import type { ChannelInput } from "../api/types";
+import type { ChannelInput, ChannelType } from "../api/types";
 import { useAuth } from "../auth";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { byteLength } from "../format";
@@ -10,24 +10,106 @@ import { isHttpUrl } from "./MonitorForm";
 
 // Limits of the API, in UTF-8 bytes like its checks.
 export const SECRET_BYTES = [16, 256] as const;
+export const MAX_RECIPIENTS = 10;
 
-export type ChannelErrors = Partial<Record<keyof ChannelInput, string>>;
+export const CHANNEL_TYPES: { value: ChannelType; label: string }[] = [
+  { value: "webhook", label: "Webhook" },
+  { value: "slack", label: "Slack" },
+  { value: "email", label: "Email" },
+];
 
-// validateChannel applies the API's rules. creating says whether a secret is
-// required; on edit an empty secret keeps the current one.
-export function validateChannel(input: ChannelInput, creating: boolean): ChannelErrors {
+// ChannelFields is the form's state: the fields of every type, of which only
+// the chosen type's are sent. recipients is the text as typed.
+export interface ChannelFields {
+  type: ChannelType;
+  name: string;
+  url: string;
+  secret: string;
+  recipients: string;
+  enabled: boolean;
+}
+
+export type ChannelErrors = Partial<Record<keyof ChannelFields, string>>;
+
+// parseRecipients splits on commas, semicolons and whitespace.
+export function parseRecipients(text: string): string[] {
+  return text.split(/[\s,;]+/).filter((r) => r !== "");
+}
+
+// A bare address with a dotted domain. The API's own check is stricter and
+// has the last word.
+const EMAIL = /^[^\s@<>",]+@[^\s@<>",]+\.[^\s@<>",]+$/;
+
+// isSlackWebhookUrl mirrors the API: https://hooks.slack.com/services/...
+export function isSlackWebhookUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "hooks.slack.com" &&
+      url.pathname.startsWith("/services/") &&
+      url.pathname.length > "/services/".length &&
+      url.username === "" &&
+      url.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+// validateChannel applies the API's rules for the chosen type. creating says
+// whether a webhook secret is required; on edit an empty one keeps the
+// current secret.
+export function validateChannel(input: ChannelFields, creating: boolean): ChannelErrors {
   const errors: ChannelErrors = {};
   const name = input.name.trim();
   if (name === "" || byteLength(name) > 120) errors.name = "Required, at most 120 bytes.";
-  if (!isHttpUrl(input.url)) errors.url = "An absolute http:// or https:// URL.";
 
-  const secret = input.secret ?? "";
-  if (secret === "") {
-    if (creating) errors.secret = "Required: the receiver checks signatures with it.";
-  } else if (byteLength(secret) < SECRET_BYTES[0] || byteLength(secret) > SECRET_BYTES[1]) {
-    errors.secret = "From 16 to 256 bytes.";
+  switch (input.type) {
+    case "webhook":
+      if (!isHttpUrl(input.url)) errors.url = "An absolute http:// or https:// URL.";
+      if (input.secret === "") {
+        if (creating) errors.secret = "Required: the receiver checks signatures with it.";
+      } else if (byteLength(input.secret) < SECRET_BYTES[0] || byteLength(input.secret) > SECRET_BYTES[1]) {
+        errors.secret = "From 16 to 256 bytes.";
+      }
+      break;
+    case "slack":
+      if (!isSlackWebhookUrl(input.url)) errors.url = "A Slack incoming webhook URL: https://hooks.slack.com/services/…";
+      break;
+    case "email": {
+      const recipients = parseRecipients(input.recipients);
+      const unique = new Set(recipients.map((r) => r.toLowerCase()));
+      if (recipients.length === 0 || recipients.length > MAX_RECIPIENTS) {
+        errors.recipients = `From 1 to ${MAX_RECIPIENTS} addresses.`;
+      } else if (recipients.some((r) => r.length > 254 || !EMAIL.test(r))) {
+        errors.recipients = "Bare addresses such as ops@example.com, separated by commas.";
+      } else if (unique.size !== recipients.length) {
+        errors.recipients = "An address is listed twice.";
+      }
+      break;
+    }
   }
   return errors;
+}
+
+// toChannelInput builds the request body with only the chosen type's fields.
+export function toChannelInput(input: ChannelFields): ChannelInput {
+  const body: ChannelInput = { type: input.type, name: input.name.trim(), enabled: input.enabled };
+  switch (input.type) {
+    case "webhook":
+      body.url = input.url.trim();
+      // An omitted secret keeps the current one.
+      if (input.secret) body.secret = input.secret;
+      break;
+    case "slack":
+      body.url = input.url.trim();
+      break;
+    case "email":
+      body.recipients = parseRecipients(input.recipients);
+      break;
+  }
+  return body;
 }
 
 // newSecret returns 32 random bytes as hex: 64 characters, 256 bits.
@@ -49,13 +131,20 @@ export function ChannelFormPage() {
       </section>
     );
   }
-  const initial: ChannelInput = existing.data
-    ? { name: existing.data.name, url: existing.data.url, enabled: existing.data.enabled, secret: "" }
-    : { name: "", url: "", enabled: true, secret: "" };
+  const initial: ChannelFields = existing.data
+    ? {
+        type: existing.data.type,
+        name: existing.data.name,
+        url: existing.data.url ?? "",
+        secret: "",
+        recipients: (existing.data.recipients ?? []).join(", "),
+        enabled: existing.data.enabled,
+      }
+    : { type: "webhook", name: "", url: "", secret: "", recipients: "", enabled: true };
   return <ChannelForm key={id ?? "new"} id={id} initial={initial} />;
 }
 
-function ChannelForm({ id, initial }: { id: string | undefined; initial: ChannelInput }) {
+function ChannelForm({ id, initial }: { id: string | undefined; initial: ChannelFields }) {
   const { client, signOut } = useAuth();
   const navigate = useNavigate();
   const [input, setInput] = useState(initial);
@@ -64,7 +153,7 @@ function ChannelForm({ id, initial }: { id: string | undefined; initial: Channel
   const [busy, setBusy] = useState(false);
   const creating = id === undefined;
 
-  const set = <K extends keyof ChannelInput>(key: K, value: ChannelInput[K]) =>
+  const set = <K extends keyof ChannelFields>(key: K, value: ChannelFields[K]) =>
     setInput((previous) => ({ ...previous, [key]: value }));
 
   const submit = async (event: FormEvent) => {
@@ -73,15 +162,11 @@ function ChannelForm({ id, initial }: { id: string | undefined; initial: Channel
     setErrors(found);
     if (Object.keys(found).length > 0 || !client) return;
 
-    const body: ChannelInput = { name: input.name.trim(), url: input.url.trim(), enabled: input.enabled };
-    // An omitted secret keeps the current one.
-    if (input.secret) body.secret = input.secret;
-
     setBusy(true);
     setFailure(undefined);
     try {
-      if (id) await client.updateChannel(id, body);
-      else await client.createChannel(body);
+      if (id) await client.updateChannel(id, toChannelInput(input));
+      else await client.createChannel(toChannelInput(input));
       navigate("/channels");
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) signOut();
@@ -92,8 +177,8 @@ function ChannelForm({ id, initial }: { id: string | undefined; initial: Channel
     }
   };
 
-  const describedBy = (key: keyof ChannelInput) => (errors[key] ? `${key}-error` : undefined);
-  const error = (key: keyof ChannelInput) =>
+  const describedBy = (key: keyof ChannelFields) => (errors[key] ? `${key}-error` : undefined);
+  const error = (key: keyof ChannelFields) =>
     errors[key] && (
       <p className="error field-error" id={`${key}-error`}>
         {errors[key]}
@@ -105,7 +190,7 @@ function ChannelForm({ id, initial }: { id: string | undefined; initial: Channel
       <p>
         <Link to="/channels">← Channels</Link>
       </p>
-      <h2>{creating ? "New webhook channel" : `Edit ${initial.name}`}</h2>
+      <h2>{creating ? "New channel" : `Edit ${initial.name}`}</h2>
       <form className="form" onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor="name">Name</label>
@@ -119,43 +204,110 @@ function ChannelForm({ id, initial }: { id: string | undefined; initial: Channel
           {error("name")}
         </div>
         <div className="field">
-          <label htmlFor="url">Webhook URL</label>
-          <input
-            id="url"
-            type="url"
-            value={input.url}
-            placeholder="https://hooks.example.com/observatory"
-            aria-invalid={errors.url ? true : undefined}
-            aria-describedby={describedBy("url")}
-            onChange={(event) => set("url", event.target.value)}
-          />
-          {error("url") ?? <p className="hint">Only public addresses receive deliveries.</p>}
+          <label htmlFor="type">Type</label>
+          <select
+            id="type"
+            value={input.type}
+            disabled={!creating}
+            onChange={(event) => {
+              set("type", event.target.value as ChannelType);
+              setErrors({});
+            }}
+          >
+            {CHANNEL_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          {!creating && <p className="hint">The type cannot change: create a new channel instead.</p>}
         </div>
-        <div className="field">
-          <label htmlFor="secret">Signing secret</label>
-          <div className="row">
+
+        {input.type === "webhook" && (
+          <>
+            <div className="field">
+              <label htmlFor="url">Webhook URL</label>
+              <input
+                id="url"
+                type="url"
+                value={input.url}
+                placeholder="https://hooks.example.com/observatory"
+                aria-invalid={errors.url ? true : undefined}
+                aria-describedby={describedBy("url")}
+                onChange={(event) => set("url", event.target.value)}
+              />
+              {error("url") ?? <p className="hint">Only public addresses receive deliveries.</p>}
+            </div>
+            <div className="field">
+              <label htmlFor="secret">Signing secret</label>
+              <div className="row">
+                <input
+                  id="secret"
+                  className="grow mono"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={input.secret}
+                  placeholder={creating ? "At least 16 characters" : "Leave empty to keep the current secret"}
+                  aria-invalid={errors.secret ? true : undefined}
+                  aria-describedby={describedBy("secret")}
+                  onChange={(event) => set("secret", event.target.value)}
+                />
+                <button type="button" onClick={() => set("secret", newSecret())}>
+                  Generate
+                </button>
+              </div>
+              {error("secret") ?? (
+                <p className="hint">
+                  Signs each request (HMAC-SHA256, header <code>X-Observatory-Signature</code>). Copy it to the
+                  receiver now: it is never shown again.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+
+        {input.type === "slack" && (
+          <div className="field">
+            <label htmlFor="url">Slack webhook URL</label>
             <input
-              id="secret"
-              className="grow mono"
-              autoComplete="off"
-              spellCheck={false}
-              value={input.secret}
-              placeholder={creating ? "At least 16 characters" : "Leave empty to keep the current secret"}
-              aria-invalid={errors.secret ? true : undefined}
-              aria-describedby={describedBy("secret")}
-              onChange={(event) => set("secret", event.target.value)}
+              id="url"
+              type="url"
+              value={input.url}
+              placeholder="https://hooks.slack.com/services/…"
+              aria-invalid={errors.url ? true : undefined}
+              aria-describedby={describedBy("url")}
+              onChange={(event) => set("url", event.target.value)}
             />
-            <button type="button" onClick={() => set("secret", newSecret())}>
-              Generate
-            </button>
+            {error("url") ?? (
+              <p className="hint">
+                An incoming webhook of your Slack app; it posts to one Slack channel. It contains a token: keep it
+                private.
+              </p>
+            )}
           </div>
-          {error("secret") ?? (
-            <p className="hint">
-              Signs each request (HMAC-SHA256, header <code>X-Observatory-Signature</code>). Copy it to the receiver
-              now: it is never shown again.
-            </p>
-          )}
-        </div>
+        )}
+
+        {input.type === "email" && (
+          <div className="field">
+            <label htmlFor="recipients">Recipients</label>
+            <textarea
+              id="recipients"
+              rows={3}
+              value={input.recipients}
+              placeholder="ops@example.com, oncall@example.com"
+              aria-invalid={errors.recipients ? true : undefined}
+              aria-describedby={describedBy("recipients")}
+              onChange={(event) => set("recipients", event.target.value)}
+            />
+            {error("recipients") ?? (
+              <p className="hint">
+                Up to {MAX_RECIPIENTS} addresses, separated by commas. Sent through the SMTP server configured on the
+                server (<code>SMTP_*</code>).
+              </p>
+            )}
+          </div>
+        )}
+
         <label className="check">
           <input type="checkbox" checked={input.enabled} onChange={(event) => set("enabled", event.target.checked)} />
           Enabled: receive incident notifications

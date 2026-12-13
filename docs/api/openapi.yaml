@@ -494,6 +494,11 @@ paths:
       description: |
         Every enabled channel receives a notification when any monitor's
         incident opens or resolves.
+
+        Each type takes its own fields (ADR-0014): `webhook` a `url` and a
+        `secret`; `slack` a Slack incoming webhook `url`
+        (`https://hooks.slack.com/services/...`); `email` 1-10
+        `recipients`. A field of another type is rejected.
       operationId: createNotificationChannel
       requestBody:
         required: true
@@ -554,7 +559,8 @@ paths:
       summary: Replace a notification channel
       description: |
         Replaces the channel's fields. `enabled` is required; an omitted
-        `secret` keeps the current one.
+        `secret` keeps a webhook's current one. The type cannot change:
+        `type`, if sent, must be the current one.
       operationId: updateNotificationChannel
       requestBody:
         required: true
@@ -1676,7 +1682,7 @@ components:
 
     NotificationChannel:
       type: object
-      required: [id, name, type, url, enabled, created_at, updated_at]
+      required: [id, name, type, url, recipients, enabled, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1686,9 +1692,15 @@ components:
         type:
           $ref: "#/components/schemas/ChannelType"
         url:
-          type: string
+          type: [string, "null"]
           format: uri
-          description: Where webhook requests are sent.
+          description: Where webhook and Slack requests are sent; null for email.
+        recipients:
+          type: [array, "null"]
+          items:
+            type: string
+            format: email
+          description: Email addresses; null except for email channels.
         enabled:
           type: boolean
           description: Disabled channels receive no notifications.
@@ -1702,7 +1714,7 @@ components:
     CreateNotificationChannelRequest:
       type: object
       additionalProperties: false
-      required: [name, url, secret]
+      required: [name]
       properties:
         name:
           $ref: "#/components/schemas/ChannelName"
@@ -1712,6 +1724,8 @@ components:
           $ref: "#/components/schemas/ChannelURL"
         secret:
           $ref: "#/components/schemas/ChannelSecret"
+        recipients:
+          $ref: "#/components/schemas/ChannelRecipients"
         enabled:
           type: boolean
           default: true
@@ -1719,7 +1733,7 @@ components:
     UpdateNotificationChannelRequest:
       type: object
       additionalProperties: false
-      required: [name, url, enabled]
+      required: [name, enabled]
       properties:
         name:
           $ref: "#/components/schemas/ChannelName"
@@ -1729,6 +1743,8 @@ components:
           $ref: "#/components/schemas/ChannelURL"
         secret:
           $ref: "#/components/schemas/ChannelSecret"
+        recipients:
+          $ref: "#/components/schemas/ChannelRecipients"
         enabled:
           type: boolean
 
@@ -1742,15 +1758,33 @@ components:
       type: string
       format: uri
       description: |
-        An absolute `http` or `https` URL. Like monitor URLs it is accepted
+        Webhook and Slack channels only. For a webhook, an absolute `http` or
+        `https` URL; for Slack, `https://hooks.slack.com/services/...`.
+        Like monitor URLs a webhook URL is accepted
         even if it points to a private address, but delivery only connects to
         public addresses, so such a channel never receives anything.
       examples: [https://hooks.example.com/observatory]
 
     ChannelType:
       type: string
-      enum: [webhook]
+      enum: [webhook, slack, email]
       default: webhook
+      description: Set on create (default `webhook`); it cannot change.
+
+    ChannelRecipients:
+      type: array
+      minItems: 1
+      maxItems: 10
+      uniqueItems: true
+      items:
+        type: string
+        format: email
+        maxLength: 254
+      description: |
+        Email channels only: bare addresses such as `ops@example.com`, no
+        display names. Duplicates are rejected regardless of case. Email
+        goes through the SMTP server configured with `SMTP_*`.
+      examples: [[ops@example.com, oncall@example.com]]
 
     ChannelSecret:
       type: string
@@ -1758,8 +1792,8 @@ components:
       maxLength: 256
       writeOnly: true
       description: |
-        Key for the HMAC-SHA256 signature of webhook requests. Write-only:
-        never returned.
+        Webhook channels only, required on create. Key for the HMAC-SHA256
+        signature of webhook requests. Write-only: never returned.
 
     ChannelTestResult:
       type: object
@@ -1767,7 +1801,7 @@ components:
       properties:
         delivered:
           type: boolean
-          description: Whether the receiver answered with a 2xx status.
+          description: Whether the receiver accepted it (a 2xx status, or the SMTP server queued the email).
         status_code:
           type: integer
           description: The receiver's status when it answered with a non-2xx one.

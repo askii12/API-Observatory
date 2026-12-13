@@ -67,7 +67,7 @@ func (o *NotificationOutbox) ClaimDue(
 		)
 		SELECT
 			claimed.id, claimed.event, claimed.attempts,
-			c.id, c.url, c.secret,
+			c.id, c.type, COALESCE(c.url, ''), COALESCE(c.secret, ''), array_to_json(c.recipients)::text,
 			i.id, i.monitor_id, i.kind, i.opened_at, i.resolved_at, i.failure_count, i.last_error,
 			m.name
 		FROM claimed
@@ -88,15 +88,19 @@ func (o *NotificationOutbox) ClaimDue(
 		var d domain.NotificationDelivery
 		var resolvedAt sql.NullTime
 		var lastError sql.NullString
+		var recipients sql.NullString
 
 		if err := rows.Scan(
 			&d.ID, &d.Event, &d.Attempts,
-			&d.ChannelID, &d.ChannelURL, &d.ChannelSecret,
+			&d.ChannelID, &d.ChannelType, &d.ChannelURL, &d.ChannelSecret, &recipients,
 			&d.Incident.ID, &d.Incident.MonitorID, &d.Incident.Kind, &d.Incident.OpenedAt, &resolvedAt,
 			&d.Incident.FailureCount, &lastError,
 			&d.MonitorName,
 		); err != nil {
 			return nil, fmt.Errorf("scan claimed notification: %w", err)
+		}
+		if err := scanRecipients(recipients, &d.Recipients); err != nil {
+			return nil, err
 		}
 		if resolvedAt.Valid {
 			d.Incident.ResolvedAt = &resolvedAt.Time

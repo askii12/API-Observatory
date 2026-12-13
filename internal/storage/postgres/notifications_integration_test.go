@@ -70,7 +70,7 @@ func TestOutboxClaimDue(t *testing.T) {
 
 	d := claimed[0]
 	if d.Event != "opened" || d.Attempts != 0 || d.ChannelID != channel.ID ||
-		d.ChannelURL != channel.URL || d.ChannelSecret != testChannelSecret ||
+		d.ChannelURL != *channel.URL || d.ChannelSecret != testChannelSecret ||
 		d.Incident.ID != change.IncidentID || d.Incident.FailureCount != 1 ||
 		d.Incident.LastError == nil || *d.Incident.LastError != "status 503" ||
 		d.Incident.ResolvedAt != nil || d.MonitorName != "Alerting test" {

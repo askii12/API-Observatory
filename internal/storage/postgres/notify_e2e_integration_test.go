@@ -55,7 +55,7 @@ func TestNotificationDeliveredEndToEnd(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	channel := &domain.NotificationChannel{
-		Name: "receiver", Type: domain.ChannelTypeWebhook, URL: server.URL, Secret: testChannelSecret, Enabled: true,
+		Name: "receiver", Type: domain.ChannelTypeWebhook, URL: &server.URL, Secret: testChannelSecret, Enabled: true,
 	}
 	if err := channels.Create(context.Background(), channel); err != nil {
 		t.Fatal(err)

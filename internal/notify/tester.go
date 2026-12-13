@@ -37,8 +37,10 @@ func (t *ChannelTester) SendTest(ctx context.Context, channelID string) (domain.
 		ID:            "test-" + rand.Text(),
 		Event:         domain.NotificationEventTest,
 		ChannelID:     channel.ID,
-		ChannelURL:    channel.URL,
+		ChannelType:   channel.Type,
+		ChannelURL:    deref(channel.URL),
 		ChannelSecret: channel.Secret,
+		Recipients:    channel.Recipients,
 	})
 	if sendErr == nil {
 		return domain.ChannelTestResult{Delivered: true}, nil

@@ -4,13 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotificationChannel } from "../api/types";
 import { App } from "../App";
 import { fakeFetch, renderApp, VALID_KEY } from "../test-utils";
-import { newSecret, validateChannel } from "./ChannelForm";
+import { newSecret, parseRecipients, toChannelInput, validateChannel, type ChannelFields } from "./ChannelForm";
 
 const channel: NotificationChannel = {
   id: "c1",
   name: "ops hook",
   type: "webhook",
   url: "https://hooks.example.com/ops",
+  recipients: null,
   enabled: true,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -26,7 +27,14 @@ function bodyOf(fetchFn: ReturnType<typeof fakeFetch>, method: string, path: str
 afterEach(() => vi.restoreAllMocks());
 
 describe("validateChannel", () => {
-  const valid = { name: "ops", url: "https://hooks.example.com", enabled: true, secret: "s".repeat(16) };
+  const valid: ChannelFields = {
+    type: "webhook",
+    name: "ops",
+    url: "https://hooks.example.com",
+    secret: "s".repeat(16),
+    recipients: "",
+    enabled: true,
+  };
 
   it("requires a secret on create only", () => {
     expect(validateChannel(valid, true)).toEqual({});
@@ -41,6 +49,37 @@ describe("validateChannel", () => {
     // 61 Cyrillic letters are 122 bytes: too long for a name.
     expect(validateChannel({ ...valid, name: "ж".repeat(61) }, true).name).toBeDefined();
     expect(validateChannel({ ...valid, url: "hooks.example.com" }, true).url).toBeDefined();
+  });
+
+  it("checks Slack URLs and email recipients", () => {
+    const slack = { ...valid, type: "slack" as const, secret: "" };
+    expect(validateChannel({ ...slack, url: "https://hooks.slack.com/services/T/B/x" }, true)).toEqual({});
+    expect(validateChannel({ ...slack, url: "https://hooks.example.com/services/x" }, true).url).toBeDefined();
+    expect(validateChannel({ ...slack, url: "http://hooks.slack.com/services/x" }, true).url).toBeDefined();
+
+    const email = { ...valid, type: "email" as const, url: "", secret: "" };
+    expect(validateChannel({ ...email, recipients: "ops@example.com,\n dev@example.com" }, true)).toEqual({});
+    expect(validateChannel({ ...email, recipients: " " }, true).recipients).toBeDefined();
+    expect(validateChannel({ ...email, recipients: "ops@example" }, true).recipients).toBeDefined();
+    expect(validateChannel({ ...email, recipients: "a@example.com A@example.com" }, true).recipients).toBeDefined();
+    const eleven = Array.from({ length: 11 }, (_, i) => `u${i}@example.com`).join(",");
+    expect(validateChannel({ ...email, recipients: eleven }, true).recipients).toBeDefined();
+  });
+
+  it("sends only the chosen type's fields", () => {
+    expect(toChannelInput({ ...valid, type: "email", recipients: "a@example.com; b@example.com" })).toEqual({
+      type: "email",
+      name: "ops",
+      enabled: true,
+      recipients: ["a@example.com", "b@example.com"],
+    });
+    expect(toChannelInput({ ...valid, type: "slack", url: " https://hooks.slack.com/services/x " })).toEqual({
+      type: "slack",
+      name: "ops",
+      enabled: true,
+      url: "https://hooks.slack.com/services/x",
+    });
+    expect(parseRecipients("")).toEqual([]);
   });
 
   it("generates 256-bit hex secrets", () => {
@@ -117,6 +156,33 @@ describe("channels", () => {
     const body = bodyOf(fetchFn, "PUT", "/api/v1/notification-channels/c1");
     expect(body).toEqual({ type: "webhook", name: "ops hook", url: "https://hooks.example.com/ops", enabled: false });
     expect(body).not.toHaveProperty("secret");
+  });
+
+  it("creates an email channel", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const user = userEvent.setup();
+    const mail = { ...channel, type: "email", url: null, recipients: ["ops@example.com"] };
+    const fetchFn = fakeFetch({
+      ...admin,
+      "/api/v1/notification-channels": (_url, init) =>
+        init?.method === "POST" ? { status: 201, body: mail } : { status: 200, body: [mail] },
+    });
+    renderApp(<App />, fetchFn, "/channels/new");
+
+    await user.type(await screen.findByLabelText("Name"), "mail");
+    await user.selectOptions(screen.getByLabelText("Type"), "email");
+    expect(screen.queryByLabelText("Signing secret")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Recipients"), "ops@example.com, oncall@example.com");
+    await user.click(screen.getByRole("button", { name: "Create channel" }));
+
+    expect(await screen.findByText("ops@example.com")).toBeInTheDocument();
+    expect(screen.getByText("Email")).toBeInTheDocument();
+    expect(bodyOf(fetchFn, "POST", "/api/v1/notification-channels")).toEqual({
+      type: "email",
+      name: "mail",
+      enabled: true,
+      recipients: ["ops@example.com", "oncall@example.com"],
+    });
   });
 
   it("reports test deliveries", async () => {

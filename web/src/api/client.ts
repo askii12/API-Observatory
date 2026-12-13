@@ -122,14 +122,11 @@ export class ApiClient {
   }
 
   createChannel(input: ChannelInput) {
-    return this.request<NotificationChannel>("POST", "/api/v1/notification-channels", { type: "webhook", ...input });
+    return this.request<NotificationChannel>("POST", "/api/v1/notification-channels", input);
   }
 
   updateChannel(id: string, input: ChannelInput) {
-    return this.request<NotificationChannel>("PUT", `/api/v1/notification-channels/${encodeURIComponent(id)}`, {
-      type: "webhook",
-      ...input,
-    });
+    return this.request<NotificationChannel>("PUT", `/api/v1/notification-channels/${encodeURIComponent(id)}`, input);
   }
 
   deleteChannel(id: string) {

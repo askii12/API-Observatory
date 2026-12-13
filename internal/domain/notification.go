@@ -16,15 +16,21 @@ const (
 	MaxChannelSecretLength = 256
 )
 
-// NotificationChannel is where incident notifications are delivered. In M4
-// every enabled channel receives every incident (ADR-0004).
+// NotificationChannel is where incident notifications are delivered. Every
+// enabled channel receives every incident (ADR-0004). Which fields it has
+// depends on its type (ADR-0014): webhooks a URL and a secret, Slack a URL,
+// email recipients.
 type NotificationChannel struct {
 	ID   string      `json:"id"`
 	Name string      `json:"name"`
 	Type ChannelType `json:"type"`
-	URL  string      `json:"url"`
+	// URL is nil for email channels.
+	URL *string `json:"url"`
+	// Recipients are the addresses of an email channel; nil otherwise.
+	Recipients []string `json:"recipients"`
 
-	// Secret signs webhook requests. It is write-only: never serialized.
+	// Secret signs webhook requests; empty for other types. It is
+	// write-only: never serialized.
 	Secret string `json:"-"`
 
 	Enabled   bool      `json:"enabled"`
@@ -89,8 +95,10 @@ type NotificationDelivery struct {
 	Attempts int // made before this one
 
 	ChannelID     string
-	ChannelURL    string
-	ChannelSecret string
+	ChannelType   ChannelType
+	ChannelURL    string // empty for email
+	ChannelSecret string // webhooks only
+	Recipients    []string
 
 	Incident    Incident
 	MonitorName string

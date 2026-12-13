@@ -133,6 +133,7 @@ func (n *Notifier) deliver(ctx context.Context, d domain.NotificationDelivery) (
 		"notification_id", d.ID,
 		"incident_id", d.Incident.ID,
 		"channel_id", d.ChannelID,
+		"channel_type", d.ChannelType,
 		"event", d.Event,
 		"attempt", attempt,
 	)

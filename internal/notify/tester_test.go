@@ -20,7 +20,7 @@ func (f fakeChannels) GetForDelivery(_ context.Context, id string) (*domain.Noti
 }
 
 func TestChannelTester(t *testing.T) {
-	channels := fakeChannels{"c-1": {ID: "c-1", URL: "https://hooks.example.com", Secret: testSecret, Enabled: false}}
+	channels := fakeChannels{"c-1": {ID: "c-1", Type: domain.ChannelTypeWebhook, URL: new("https://hooks.example.com"), Secret: testSecret, Enabled: false}}
 
 	var sent domain.NotificationDelivery
 	tests := []struct {

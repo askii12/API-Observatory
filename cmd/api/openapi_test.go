@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/askii12/api-observatory/internal/config"
 )
 
 const openAPIPath = "../../docs/api/openapi.yaml"
@@ -99,7 +101,7 @@ func routerPatterns(t *testing.T) map[string]string {
 // ServeMux.Handler matches without calling the handler, so no database is
 // needed.
 func TestOpenAPIOperationsAreRouted(t *testing.T) {
-	mux, ok := newRouter(nil, nil).(*http.ServeMux)
+	mux, ok := newRouter(nil, nil, config.Notify{}).(*http.ServeMux)
 	if !ok {
 		t.Fatal("newRouter does not return a *http.ServeMux")
 	}

@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/askii12/api-observatory/internal/domain"
+	"github.com/askii12/api-observatory/internal/notify"
 	"github.com/askii12/api-observatory/internal/retention"
 	"github.com/askii12/api-observatory/internal/worker"
 )
@@ -53,6 +56,9 @@ type API struct {
 	Tracing Tracing
 
 	AISummaries AISummaries
+
+	// Notify configures Slack and email channels, for test events (ADR-0014).
+	Notify Notify
 }
 
 // AISummaries configures AI incident summaries (ADR-0012). Off by default:
@@ -94,6 +100,17 @@ type Worker struct {
 	// Retention is how long probe results and settled notifications are
 	// kept (ADR-0005).
 	Retention retention.Config
+
+	// Notify configures Slack and email delivery (ADR-0014).
+	Notify Notify
+}
+
+// Notify is the SMTP server email channels send through, and the dashboard
+// address messages link to. Both processes read it: the worker delivers,
+// the API sends test events.
+type Notify struct {
+	SMTP         notify.SMTPConfig
+	DashboardURL string
 }
 
 // LoadAPI reads the API configuration. All invalid variables are reported
@@ -119,6 +136,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 			Enabled: l.bool("AI_SUMMARIES_ENABLED", false),
 			Model:   l.string("AI_SUMMARY_MODEL", "claude-opus-5-5"),
 		},
+		Notify: l.notify(),
 	}
 
 	if err := l.err(); err != nil {
@@ -159,6 +177,7 @@ func LoadWorker(
 			ProbeResults:  l.retention("RETENTION_PROBE_RESULTS", retention.DefaultRetention),
 			Notifications: l.retention("RETENTION_NOTIFICATIONS", retention.DefaultRetention),
 		},
+		Notify: l.notify(),
 	}
 
 	// Invalid variables fall back to their defaults, so Validate can run in
@@ -309,4 +328,54 @@ func (l *loader) bool(key string, fallback bool) bool {
 	}
 
 	return parsed
+}
+
+// notify reads SMTP_* and DASHBOARD_URL (ADR-0014). Without SMTP_HOST email
+// is off and the other SMTP variables are ignored. SMTP_PASSWORD is never
+// included in errors.
+func (l *loader) notify() Notify {
+	cfg := Notify{
+		SMTP: notify.SMTPConfig{
+			Host:     l.getenv("SMTP_HOST"),
+			Port:     587,
+			Username: l.getenv("SMTP_USERNAME"),
+			Password: l.getenv("SMTP_PASSWORD"),
+			From:     l.getenv("SMTP_FROM"),
+			TLS:      notify.SMTPStartTLS,
+		},
+		DashboardURL: l.getenv("DASHBOARD_URL"),
+	}
+
+	if value := l.getenv("SMTP_PORT"); value != "" {
+		port, err := strconv.Atoi(value)
+		if err != nil || port < 1 || port > 65535 {
+			l.fail("SMTP_PORT", "must be a port from 1 to 65535, got %q", value)
+		} else {
+			cfg.SMTP.Port = port
+		}
+	}
+	switch value := strings.ToLower(l.getenv("SMTP_TLS")); value {
+	case "":
+	case notify.SMTPStartTLS, notify.SMTPTLS, notify.SMTPNoTLS:
+		cfg.SMTP.TLS = value
+	default:
+		l.fail("SMTP_TLS", "must be starttls, tls or none, got %q", value)
+	}
+	if cfg.SMTP.Host != "" {
+		if !domain.ValidEmailAddress(cfg.SMTP.From) {
+			l.fail("SMTP_FROM", "must be an address such as alerts@example.com when SMTP_HOST is set, got %q", cfg.SMTP.From)
+		}
+		if (cfg.SMTP.Username == "") != (cfg.SMTP.Password == "") {
+			l.fail("SMTP_USERNAME", "and SMTP_PASSWORD must be set together")
+		}
+	}
+
+	if cfg.DashboardURL != "" {
+		u, err := url.Parse(cfg.DashboardURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			l.fail("DASHBOARD_URL", "must be an http or https address such as https://observatory.example.com, got %q", cfg.DashboardURL)
+			cfg.DashboardURL = ""
+		}
+	}
+	return cfg
 }

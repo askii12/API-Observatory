@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/askii12/api-observatory/internal/notify"
 	"github.com/askii12/api-observatory/internal/retention"
 	"github.com/askii12/api-observatory/internal/worker"
 )
@@ -39,6 +40,7 @@ func TestLoadAPIDefaults(t *testing.T) {
 		},
 		MetricsAddr: ":9101",
 		AISummaries: AISummaries{Model: "claude-opus-5-5"},
+		Notify:      defaultNotify,
 	}
 
 	if cfg != want {
@@ -135,6 +137,7 @@ func TestLoadWorkerDefaults(t *testing.T) {
 		Worker:      worker.DefaultConfig("host-42"),
 		MetricsAddr: ":9102",
 		Retention:   retention.DefaultConfig(),
+		Notify:      defaultNotify,
 	}
 
 	if cfg != want {
@@ -398,5 +401,61 @@ func TestLoadWorkerRetention(t *testing.T) {
 				t.Errorf("Retention = %+v, want %+v", cfg.Retention, tt.want)
 			}
 		})
+	}
+}
+
+var defaultNotify = Notify{SMTP: notify.SMTPConfig{Port: 587, TLS: notify.SMTPStartTLS}}
+
+func TestLoadNotify(t *testing.T) {
+	vars := map[string]string{
+		"DATABASE_URL":  testDSN,
+		"SMTP_HOST":     "smtp.example.com",
+		"SMTP_PORT":     "465",
+		"SMTP_TLS":      "TLS",
+		"SMTP_USERNAME": "alerts",
+		"SMTP_PASSWORD": "hunter2-secret",
+		"SMTP_FROM":     "alerts@example.com",
+		"DASHBOARD_URL": "https://observatory.example.com/",
+	}
+	want := Notify{
+		SMTP: notify.SMTPConfig{Host: "smtp.example.com", Port: 465, Username: "alerts", Password: "hunter2-secret",
+			From: "alerts@example.com", TLS: notify.SMTPTLS},
+		DashboardURL: "https://observatory.example.com/",
+	}
+	api, err := LoadAPI(env(vars))
+	if err != nil || api.Notify != want {
+		t.Errorf("LoadAPI().Notify = %+v, %v", api.Notify, err)
+	}
+	worker, err := LoadWorker(env(vars), "host")
+	if err != nil || worker.Notify != want {
+		t.Errorf("LoadWorker().Notify = %+v, %v", worker.Notify, err)
+	}
+}
+
+func TestLoadNotifyRejectsInvalidValues(t *testing.T) {
+	_, err := LoadWorker(env(map[string]string{
+		"DATABASE_URL":  testDSN,
+		"SMTP_HOST":     "smtp.example.com",
+		"SMTP_PORT":     "70000",
+		"SMTP_TLS":      "ssl",
+		"SMTP_FROM":     "Alerts <alerts@example.com>",
+		"SMTP_PASSWORD": "hunter2-secret",
+		"DASHBOARD_URL": "observatory.example.com",
+	}), "host")
+	if err == nil {
+		t.Fatal("LoadWorker() error = nil")
+	}
+	for _, key := range []string{"SMTP_PORT", "SMTP_TLS", "SMTP_FROM", "SMTP_USERNAME", "DASHBOARD_URL"} {
+		if !strings.Contains(err.Error(), key) {
+			t.Errorf("error does not mention %s: %v", key, err)
+		}
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("error leaks the SMTP password: %v", err)
+	}
+
+	// Without SMTP_HOST, email is off and SMTP_FROM is not required.
+	if _, err := LoadWorker(env(map[string]string{"DATABASE_URL": testDSN, "SMTP_USERNAME": "x"}), "host"); err != nil {
+		t.Errorf("no SMTP_HOST: %v", err)
 	}
 }

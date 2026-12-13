@@ -134,7 +134,7 @@ func run() error {
 		otel.GetTracerProvider(),
 		httptransport.RequestLogger(
 			logger,
-			httptransport.Instrument(httpMetrics, newRouter(db, summarizer)),
+			httptransport.Instrument(httpMetrics, newRouter(db, summarizer, cfg.Notify)),
 		),
 	)
 
@@ -173,7 +173,7 @@ func run() error {
 	return nil
 }
 
-func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer) http.Handler {
+func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer, notifyConfig config.Notify) http.Handler {
 	// Initialize repositories.
 	monitorRepo := postgres.NewMonitorRepository(db)
 	probeResultRepo := postgres.NewProbeResultRepository(db)
@@ -202,8 +202,13 @@ func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer) http.Handler {
 		channelRepo,
 		notify.NewChannelTester(
 			channelRepo,
-			// The same SSRF protection as probes and the notifier.
-			notify.NewWebhookSender(probe.NewSafeHTTP(nil).Client, notify.DefaultTimeout),
+			// The same senders, SSRF protection and SMTP server as the notifier.
+			notify.NewSender(notify.Config{
+				Client:       probe.NewSafeHTTP(nil).Client,
+				Timeout:      notify.DefaultTimeout,
+				SMTP:         notifyConfig.SMTP,
+				DashboardURL: notifyConfig.DashboardURL,
+			}),
 		),
 	)
 	apiKeyHandler := httptransport.NewAPIKeyHandler(apiKeyRepo)

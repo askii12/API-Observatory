@@ -150,23 +150,31 @@ export function monitorInput(monitor: Monitor): MonitorInput {
   };
 }
 
+export type ChannelType = "webhook" | "slack" | "email";
+
 export interface NotificationChannel {
   id: string;
   name: string;
-  type: "webhook";
-  url: string;
+  type: ChannelType;
+  // url is null for email channels, recipients for the others.
+  url: string | null;
+  recipients: string[] | null;
   enabled: boolean;
   created_at: string;
   updated_at: string;
 }
 
-// The body of POST and PUT /api/v1/notification-channels. The secret is
-// write-only: required on create, omitted on update to keep the current one.
+// The body of POST and PUT /api/v1/notification-channels (ADR-0014). Each
+// type sends only its own fields: webhook url and secret, slack url, email
+// recipients. A webhook secret is write-only: required on create, omitted on
+// update to keep the current one. The type cannot change on update.
 export interface ChannelInput {
+  type: ChannelType;
   name: string;
-  url: string;
   enabled: boolean;
+  url?: string;
   secret?: string;
+  recipients?: string[];
 }
 
 export interface ChannelTestResult {

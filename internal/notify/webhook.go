@@ -49,16 +49,22 @@ type PayloadMonitor struct {
 	Name string `json:"name"`
 }
 
-// Error is a failed delivery. StatusCode is 0 when no response arrived.
+// Error is a failed delivery. StatusCode is the HTTP status, 0 when no HTTP
+// response arrived (always for email).
 type Error struct {
 	StatusCode int
 	msg        string
+	// permanent marks a failure retrying cannot fix whatever its status
+	// code, such as an SMTP 5xx reply or missing configuration.
+	permanent bool
 }
 
 func (e *Error) Error() string { return e.msg }
 
 // Permanent reports whether retrying cannot help (ADR-0004).
-func (e *Error) Permanent() bool { return domain.PermanentDeliveryFailure(e.StatusCode) }
+func (e *Error) Permanent() bool {
+	return e.permanent || domain.PermanentDeliveryFailure(e.StatusCode)
+}
 
 type WebhookSender struct {
 	client  ClientFunc
@@ -89,10 +95,20 @@ func (s *WebhookSender) Send(ctx context.Context, d domain.NotificationDelivery)
 		return &Error{msg: fmt.Sprintf("encode payload: %v", err)}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	return postJSON(ctx, s.client, s.timeout, d.ChannelURL, body, map[string]string{
+		HeaderEvent:     d.Event,
+		HeaderDelivery:  d.ID,
+		HeaderSignature: Sign(d.ChannelSecret, body),
+	})
+}
+
+// postJSON posts body to rawURL through the SSRF-protected client, within
+// timeout, and returns nil on a 2xx response. Errors never contain the URL.
+func postJSON(ctx context.Context, clientFor ClientFunc, timeout time.Duration, rawURL string, body []byte, headers map[string]string) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	target, client, err := s.client(ctx, d.ChannelURL, s.timeout)
+	target, client, err := clientFor(ctx, rawURL, timeout)
 	if err != nil {
 		return &Error{msg: err.Error()}
 	}
@@ -103,9 +119,9 @@ func (s *WebhookSender) Send(ctx context.Context, d domain.NotificationDelivery)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "API-Observatory/1.0")
-	request.Header.Set(HeaderEvent, d.Event)
-	request.Header.Set(HeaderDelivery, d.ID)
-	request.Header.Set(HeaderSignature, Sign(d.ChannelSecret, body))
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
 
 	response, err := client.Do(request)
 	if err != nil {

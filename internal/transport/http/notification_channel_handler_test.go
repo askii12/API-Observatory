@@ -95,7 +95,7 @@ func serveChannel(server http.Handler, method, path, body string) *httptest.Resp
 func existingChannels() map[string]domain.NotificationChannel {
 	return map[string]domain.NotificationChannel{testChannelID: {
 		ID: testChannelID, Name: "ops", Type: domain.ChannelTypeWebhook,
-		URL: "https://hooks.example.com/ops", Secret: "stored-secret-value", Enabled: true,
+		URL: new("https://hooks.example.com/ops"), Secret: "stored-secret-value", Enabled: true,
 	}}
 }
 
@@ -122,7 +122,7 @@ func TestCreateChannelRejectsInvalidFields(t *testing.T) {
 		"no name":        func(b map[string]any) { b["name"] = "  " },
 		"long name":      func(b map[string]any) { b["name"] = strings.Repeat("n", 121) },
 		"bad url":        func(b map[string]any) { b["url"] = "ftp://hooks.example.com" },
-		"unknown type":   func(b map[string]any) { b["type"] = "email" },
+		"unknown type":   func(b map[string]any) { b["type"] = "sms" },
 		"no secret":      func(b map[string]any) { delete(b, "secret") },
 		"short secret":   func(b map[string]any) { b["secret"] = "short" },
 		"long secret":    func(b map[string]any) { b["secret"] = strings.Repeat("s", 257) },
@@ -159,7 +159,7 @@ func TestUpdateChannelSecretIsOptional(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
 	}
-	if repo.saved.Secret != "" || repo.saved.Enabled || repo.saved.URL != "https://hooks.example.com/v2" {
+	if repo.saved.Secret != "" || repo.saved.Enabled || *repo.saved.URL != "https://hooks.example.com/v2" {
 		t.Errorf("saved = %+v, want empty secret (keep), disabled, new URL", repo.saved)
 	}
 }
@@ -286,5 +286,64 @@ func TestChannelTestEndpoint(t *testing.T) {
 				t.Errorf("tested channel %q", tt.tester.gotID)
 			}
 		})
+	}
+}
+
+func TestCreateSlackAndEmailChannels(t *testing.T) {
+	repo := &mockChannelRepository{}
+	server := newChannelServer(repo)
+
+	rec := serveChannel(server, http.MethodPost, "/api/v1/notification-channels",
+		`{"name": "slack", "type": "slack", "url": "https://hooks.slack.com/services/T0/B0/xyz"}`)
+	if rec.Code != http.StatusCreated || repo.saved.Type != domain.ChannelTypeSlack || repo.saved.Secret != "" {
+		t.Fatalf("slack: %d %s, saved %+v", rec.Code, rec.Body, repo.saved)
+	}
+
+	rec = serveChannel(server, http.MethodPost, "/api/v1/notification-channels",
+		`{"name": "mail", "type": "email", "recipients": [" ops@example.com ", "dev@example.com"]}`)
+	if rec.Code != http.StatusCreated || repo.saved.URL != nil || strings.Join(repo.saved.Recipients, ",") != "ops@example.com,dev@example.com" {
+		t.Fatalf("email: %d %s, saved %+v", rec.Code, rec.Body, repo.saved)
+	}
+	if !strings.Contains(rec.Body.String(), `"recipients":["ops@example.com","dev@example.com"]`) || !strings.Contains(rec.Body.String(), `"url":null`) {
+		t.Errorf("email response = %s", rec.Body)
+	}
+
+	for name, body := range map[string]string{
+		"slack, other host":       `{"name": "s", "type": "slack", "url": "https://hooks.example.com/services/x"}`,
+		"slack with secret":       `{"name": "s", "type": "slack", "url": "https://hooks.slack.com/services/x", "secret": "0123456789abcdef"}`,
+		"slack with recipients":   `{"name": "s", "type": "slack", "url": "https://hooks.slack.com/services/x", "recipients": ["a@example.com"]}`,
+		"email with url":          `{"name": "m", "type": "email", "url": "https://example.com", "recipients": ["a@example.com"]}`,
+		"email with secret":       `{"name": "m", "type": "email", "secret": "0123456789abcdef", "recipients": ["a@example.com"]}`,
+		"email, no recipients":    `{"name": "m", "type": "email", "recipients": []}`,
+		"email, bad address":      `{"name": "m", "type": "email", "recipients": ["Ops <ops@example.com>"]}`,
+		"email, duplicate":        `{"name": "m", "type": "email", "recipients": ["a@example.com", "A@example.com"]}`,
+		"webhook with recipients": `{"name": "w", "url": "https://hooks.example.com", "secret": "0123456789abcdef", "recipients": ["a@example.com"]}`,
+	} {
+		if rec := serveChannel(server, http.MethodPost, "/api/v1/notification-channels", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", name, rec.Code)
+		}
+	}
+}
+
+func TestUpdateChannelKeepsType(t *testing.T) {
+	repo := &mockChannelRepository{channels: existingChannels()}
+	server := newChannelServer(repo)
+	path := "/api/v1/notification-channels/" + testChannelID
+
+	rec := serveChannel(server, http.MethodPut, path, `{"name": "ops", "type": "email", "recipients": ["a@example.com"], "enabled": true}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "type cannot change") {
+		t.Errorf("type change: %d %s", rec.Code, rec.Body)
+	}
+
+	// The type may be omitted or repeated; the stored one applies.
+	rec = serveChannel(server, http.MethodPut, path, `{"name": "ops", "url": "https://hooks.example.com/v3", "enabled": false}`)
+	if rec.Code != http.StatusOK || repo.saved.Type != domain.ChannelTypeWebhook {
+		t.Errorf("omitted type: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = serveChannel(server, http.MethodPut, "/api/v1/notification-channels/"+"00000000-0000-0000-0000-000000000000",
+		`{"name": "ops", "url": "https://hooks.example.com", "enabled": true}`)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("missing channel: %d", rec.Code)
 	}
 }

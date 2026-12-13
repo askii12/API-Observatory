@@ -18,7 +18,7 @@ func createTestChannel(t *testing.T, repo *NotificationChannelRepository, name s
 	channel := &domain.NotificationChannel{
 		Name:    name,
 		Type:    domain.ChannelTypeWebhook,
-		URL:     "https://hooks.example.com/" + name,
+		URL:     new("https://hooks.example.com/" + name),
 		Secret:  testChannelSecret,
 		Enabled: enabled,
 	}
@@ -60,7 +60,7 @@ func TestNotificationChannelRepositoryCRUD(t *testing.T) {
 	}
 
 	// An empty secret keeps the current one.
-	update := &domain.NotificationChannel{ID: channel.ID, Name: "ops-2", Type: domain.ChannelTypeWebhook, URL: "https://hooks.example.com/new"}
+	update := &domain.NotificationChannel{ID: channel.ID, Name: "ops-2", Type: domain.ChannelTypeWebhook, URL: new("https://hooks.example.com/new")}
 	if err := repo.Update(ctx, update); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
@@ -108,7 +108,7 @@ func TestNotificationChannelRejectsShortSecret(t *testing.T) {
 	repo := NewNotificationChannelRepository(db)
 
 	err := repo.Create(context.Background(), &domain.NotificationChannel{
-		Name: "ops", Type: domain.ChannelTypeWebhook, URL: "https://hooks.example.com", Secret: "short", Enabled: true,
+		Name: "ops", Type: domain.ChannelTypeWebhook, URL: new("https://hooks.example.com"), Secret: "short", Enabled: true,
 	})
 	if err == nil {
 		t.Fatal("Create() accepted a 5-character secret, want the CHECK to reject it")
@@ -259,7 +259,7 @@ func TestNotificationChannelGetForDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetForDelivery() error = %v", err)
 	}
-	if got.Secret != testChannelSecret || got.URL != channel.URL || got.Enabled {
+	if got.Secret != testChannelSecret || *got.URL != *channel.URL || got.Recipients != nil || got.Enabled {
 		t.Errorf("GetForDelivery() = %+v", got)
 	}
 

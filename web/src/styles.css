@@ -133,11 +133,12 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 4
 .form { display: flex; flex-direction: column; gap: 1rem; max-width: 640px; }
 .field { display: flex; flex-direction: column; gap: 0.3rem; flex: 1; }
 .field label { font-size: 0.85rem; font-weight: 600; }
-.field input {
+.field input, .field select, .field textarea {
   font: inherit; padding: 0.5rem 0.6rem; border-radius: 6px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text);
 }
-.field input[aria-invalid="true"] { border-color: var(--bad); }
+.field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--bad); }
+.field textarea { resize: vertical; }
 .field .hint, .field-error { margin: 0; font-size: 0.85rem; }
 .row { display: flex; gap: 1rem; flex-wrap: wrap; }
 .check { display: flex; align-items: center; gap: 0.5rem; }

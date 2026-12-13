@@ -26,30 +26,30 @@ func NewNotificationChannelHandler(
 	return &NotificationChannelHandler{repo: repo, tester: tester}
 }
 
-// channelRequest is the body of both POST and PUT. type defaults to webhook,
-// the only type so far. On create the secret is required and enabled
-// defaults to true; on update enabled is required, as for monitors, and an
-// omitted secret keeps the current one. The secret is never returned.
+// channelRequest is the body of both POST and PUT. type defaults to webhook
+// on create and cannot change on update (ADR-0014). Each type has its own
+// fields: webhook a URL and a secret, slack a Slack incoming webhook URL,
+// email recipients. A webhook's secret is required on create and kept when
+// omitted on update; it is never returned. On create enabled defaults to
+// true; on update it is required, as for monitors.
 type channelRequest struct {
-	Name    string             `json:"name"`
-	Type    domain.ChannelType `json:"type"`
-	URL     string             `json:"url"`
-	Secret  *string            `json:"secret"`
-	Enabled *bool              `json:"enabled"`
+	Name       string             `json:"name"`
+	Type       domain.ChannelType `json:"type"`
+	URL        string             `json:"url"`
+	Secret     *string            `json:"secret"`
+	Recipients []string           `json:"recipients"`
+	Enabled    *bool              `json:"enabled"`
 }
 
 const invalidChannelFields = "invalid notification channel fields"
 
-// toChannel validates the request; create is false for PUT.
-func (req channelRequest) toChannel(create bool) (*domain.NotificationChannel, bool) {
+// toChannel validates the request for a channel of type t; create is false
+// for PUT.
+func (req channelRequest) toChannel(t domain.ChannelType, create bool) (*domain.NotificationChannel, bool) {
 	channel := &domain.NotificationChannel{
 		Name:    strings.TrimSpace(req.Name),
-		Type:    req.Type,
-		URL:     req.URL,
+		Type:    t,
 		Enabled: true,
-	}
-	if channel.Type == "" {
-		channel.Type = domain.ChannelTypeWebhook
 	}
 	if req.Enabled != nil {
 		channel.Enabled = *req.Enabled
@@ -58,24 +58,35 @@ func (req channelRequest) toChannel(create bool) (*domain.NotificationChannel, b
 		channel.Secret = *req.Secret
 	}
 
-	valid := channel.Name != "" &&
-		len(channel.Name) <= 120 &&
-		channel.Type == domain.ChannelTypeWebhook &&
-		validURL(channel.URL)
-
-	switch {
-	case req.Secret != nil:
-		valid = valid &&
-			len(channel.Secret) >= domain.MinChannelSecretLength &&
-			len(channel.Secret) <= domain.MaxChannelSecretLength
-	case create:
-		valid = false
-	}
-
+	valid := channel.Name != "" && len(channel.Name) <= 120
 	if !create && req.Enabled == nil {
 		valid = false
 	}
 
+	switch t {
+	case domain.ChannelTypeWebhook:
+		channel.URL = &req.URL
+		valid = valid && validURL(req.URL) && req.Recipients == nil
+		switch {
+		case req.Secret != nil:
+			valid = valid &&
+				len(channel.Secret) >= domain.MinChannelSecretLength &&
+				len(channel.Secret) <= domain.MaxChannelSecretLength
+		case create:
+			valid = false
+		}
+	case domain.ChannelTypeSlack:
+		channel.URL = &req.URL
+		valid = valid && domain.ValidSlackWebhookURL(req.URL) && req.Secret == nil && req.Recipients == nil
+	case domain.ChannelTypeEmail:
+		channel.Recipients = make([]string, len(req.Recipients))
+		for i, r := range req.Recipients {
+			channel.Recipients[i] = strings.TrimSpace(r)
+		}
+		valid = valid && req.URL == "" && req.Secret == nil && domain.ValidRecipients(channel.Recipients)
+	default:
+		valid = false
+	}
 	return channel, valid
 }
 
@@ -86,7 +97,11 @@ func (h *NotificationChannelHandler) Create(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	channel, valid := req.toChannel(true)
+	channelType := req.Type
+	if channelType == "" {
+		channelType = domain.ChannelTypeWebhook
+	}
+	channel, valid := req.toChannel(channelType, true)
 	if !valid {
 		writeError(w, http.StatusBadRequest, invalidChannelFields)
 		return
@@ -137,7 +152,16 @@ func (h *NotificationChannelHandler) Update(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	channel, valid := req.toChannel(false)
+	// The type cannot change: its fields would not carry over.
+	current, err := h.repo.GetByID(r.Context(), id)
+	if h.writeRepoError(w, r, err, "failed to get notification channel") {
+		return
+	}
+	if req.Type != "" && req.Type != current.Type {
+		writeError(w, http.StatusBadRequest, "notification channel type cannot change")
+		return
+	}
+	channel, valid := req.toChannel(current.Type, false)
 	if !valid {
 		writeError(w, http.StatusBadRequest, invalidChannelFields)
 		return

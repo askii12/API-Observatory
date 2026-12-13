@@ -1,10 +1,15 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { ApiError } from "../api/client";
-import type { ChannelTestResult, NotificationChannel } from "../api/types";
+import type { ChannelTestResult, ChannelType, NotificationChannel } from "../api/types";
 import { useAuth } from "../auth";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useApi } from "../useApi";
+import { CHANNEL_TYPES } from "./ChannelForm";
+
+function channelTypeLabel(type: ChannelType): string {
+  return CHANNEL_TYPES.find((t) => t.value === type)?.label ?? type;
+}
 
 // Notification channels are admin-only, reads included (ADR-0006): their
 // URLs often embed tokens. A viewer reaching this page sees the API's 403.
@@ -53,7 +58,7 @@ export function Channels() {
           </Link>
         </div>
       </header>
-      <p className="muted">Every enabled channel receives a signed webhook when any monitor opens or resolves an incident.</p>
+      <p className="muted">Every enabled channel (a signed webhook, a Slack channel or email) is told when any monitor opens or resolves an incident.</p>
       <ErrorNotice error={channels.error} />
       <ErrorNotice error={actionError} />
       {channels.loading && !channels.data && <p className="muted">Loading…</p>}
@@ -63,7 +68,8 @@ export function Channels() {
           <thead>
             <tr>
               <th>Name</th>
-              <th>URL</th>
+              <th>Type</th>
+              <th>Destination</th>
               <th>Status</th>
               <th>Actions</th>
             </tr>
@@ -72,7 +78,8 @@ export function Channels() {
             {channels.data.map((channel) => (
               <tr key={channel.id}>
                 <td>{channel.name}</td>
-                <td className="url">{channel.url}</td>
+                <td>{channelTypeLabel(channel.type)}</td>
+                <td className="url">{channel.type === "email" ? (channel.recipients ?? []).join(", ") : channel.url}</td>
                 <td>{channel.enabled ? "Enabled" : <span className="muted">Disabled</span>}</td>
                 <td>
                   <div className="row-actions">

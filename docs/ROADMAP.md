@@ -54,3 +54,4 @@ Status as of 2026-12-13: M0–M7 are done. Notes in italics record where the imp
 
 ## M7 — Sharing status
 - [x] Public status page — *monitors marked `public`, 90 days of daily availability and recent `down` incidents at `/status`, without a key (ADR-0013)*
+- [x] Slack and email channels — *Slack incoming webhooks and plain-text email through one SMTP server from the environment, beside signed webhooks; the same content, never the monitor URL (ADR-0014)*
