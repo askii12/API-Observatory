@@ -28,6 +28,9 @@ type Store interface {
 	// DeleteLocationsInactiveSince deletes schedules of locations not seen
 	// since cutoff, and the locations once they have none (ADR-0011).
 	DeleteLocationsInactiveSince(ctx context.Context, cutoff time.Time, limit int) (int, error)
+	// DeleteDailyChecksBefore deletes daily check counts of days before
+	// cutoff (ADR-0013).
+	DeleteDailyChecksBefore(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
 
 // Pruner deletes probe results and settled notifications past their
@@ -107,6 +110,7 @@ func (p *Pruner) prune(ctx context.Context) error {
 		{name: TableProbeResults, retention: p.config.ProbeResults, delete: p.store.DeleteProbeResultsBefore},
 		{name: TableNotifications, retention: p.config.Notifications, delete: p.store.DeleteSettledNotificationsBefore},
 		{name: TableLocations, retention: domain.LocationExpiry, delete: p.store.DeleteLocationsInactiveSince},
+		{name: TableDailyChecks, retention: domain.DailyChecksExpiry, delete: p.store.DeleteDailyChecksBefore},
 	} {
 		if t.retention == 0 {
 			continue

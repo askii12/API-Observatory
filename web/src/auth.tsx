@@ -15,6 +15,8 @@ interface Auth {
   // text that is not a key, and with an ApiError when the API refuses it.
   signIn(key: string): Promise<void>;
   signOut(): void;
+  // A client without a key, for the public status page (ADR-0013).
+  publicClient: ApiClient;
 }
 
 const AuthContext = createContext<Auth | null>(null);
@@ -62,7 +64,11 @@ export function AuthProvider({
     return () => controller.abort();
   }, [client, signOut]);
 
-  const value = useMemo<Auth>(() => ({ client, role, signIn, signOut }), [client, role, signIn, signOut]);
+  const publicClient = useMemo(() => new ApiClient(null, fetchFn), [fetchFn]);
+  const value = useMemo<Auth>(
+    () => ({ client, role, signIn, signOut, publicClient }),
+    [client, role, signIn, signOut, publicClient],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

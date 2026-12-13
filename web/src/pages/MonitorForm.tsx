@@ -16,6 +16,7 @@ export const LIMITS = {
   timeout: [500, 30000],
   threshold: [1, 100],
   sloTarget: [50, 99.999],
+  publicName: 100,
 } as const;
 
 // isHttpUrl matches the API's check: an absolute http or https URL with a host.
@@ -38,6 +39,8 @@ export const DEFAULTS: MonitorInput = {
   failure_threshold: 3,
   recovery_threshold: 1,
   slo_target: null,
+  public: false,
+  public_name: null,
 };
 
 export type FieldErrors = Partial<Record<keyof MonitorInput, string>>;
@@ -77,6 +80,9 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (!inRange(input.recovery_threshold, LIMITS.threshold)) errors.recovery_threshold = "From 1 to 100.";
   if (input.slo_target !== null && !validSLOTarget(input.slo_target)) {
     errors.slo_target = "From 50 to 99.999, at most three decimals; empty for no SLO.";
+  }
+  if (input.public_name !== null && [...input.public_name.trim()].length > LIMITS.publicName) {
+    errors.public_name = `At most ${LIMITS.publicName} characters.`;
   }
   return errors;
 }
@@ -120,7 +126,9 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
 
     setBusy(true);
     setFailure(undefined);
-    const body = { ...withSLO, name: input.name.trim(), url: input.url.trim() };
+    // Blank means no public name, as in the API.
+    const publicName = input.public_name?.trim() ? input.public_name.trim() : null;
+    const body = { ...withSLO, name: input.name.trim(), url: input.url.trim(), public_name: publicName };
     try {
       const saved = id ? await client.updateMonitor(id, body) : await client.createMonitor(body);
       navigate(`/monitors/${saved.id}`);
@@ -224,6 +232,23 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
             onChange={(event) => setSloText(event.target.value)}
           />,
           "Share of checks that should succeed over 28 days. Empty for no SLO.",
+        )}
+        <label className="check">
+          <input type="checkbox" checked={input.public} onChange={(event) => set("public", event.target.checked)} />
+          Public: show on the status page (name and availability only)
+        </label>
+        {field(
+          "public_name",
+          "Public name",
+          <input
+            id="public_name"
+            value={input.public_name ?? ""}
+            placeholder={input.name.trim() || "Same as the name"}
+            aria-invalid={errors.public_name ? true : undefined}
+            aria-describedby={errors.public_name ? "public_name-error" : undefined}
+            onChange={(event) => set("public_name", event.target.value)}
+          />,
+          "Shown on the status page instead of the name. Empty to use the name.",
         )}
         <ErrorNotice error={failure} />
         <div className="actions">

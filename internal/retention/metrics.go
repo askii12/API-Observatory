@@ -13,6 +13,9 @@ const (
 	// TableLocations counts monitor_locations rows of locations inactive
 	// for domain.LocationExpiry (ADR-0011).
 	TableLocations = "monitor_locations"
+	// TableDailyChecks counts daily check counts older than
+	// domain.DailyChecksExpiry (ADR-0013).
+	TableDailyChecks = "monitor_daily_checks"
 )
 
 // Results for observatory_retention_runs_total.
@@ -54,7 +57,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}),
 	}
 
-	for _, t := range []string{TableProbeResults, TableNotifications, TableLocations} {
+	for _, t := range []string{TableProbeResults, TableNotifications, TableLocations, TableDailyChecks} {
 		m.deleted.WithLabelValues(t)
 	}
 	for _, r := range []string{runCompleted, runSkipped, runError} {

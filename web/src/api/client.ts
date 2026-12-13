@@ -11,6 +11,7 @@ import type {
   ProbeResult,
   Role,
   SLOReport,
+  StatusPage,
 } from "./types";
 
 // ApiError carries the HTTP status, so callers can tell a revoked key (401)
@@ -27,11 +28,13 @@ export class ApiError extends Error {
 
 // The API is served from the same origin (nginx or the Vite proxy), so
 // paths are relative and no CORS is involved (ADR-0007).
+// Without a key it sends no Authorization header: only the public status
+// page (ADR-0013) answers that.
 export class ApiClient {
-  private readonly key: string;
+  private readonly key: string | null;
   private readonly fetchFn: typeof fetch;
 
-  constructor(key: string, fetchFn: typeof fetch = fetch.bind(globalThis)) {
+  constructor(key: string | null, fetchFn: typeof fetch = fetch.bind(globalThis)) {
     this.key = key;
     this.fetchFn = fetchFn;
   }
@@ -47,7 +50,7 @@ export class ApiClient {
         method,
         // The key goes only in this header, never in a URL.
         headers: {
-          Authorization: `Bearer ${this.key}`,
+          ...(this.key === null ? {} : { Authorization: `Bearer ${this.key}` }),
           Accept: "application/json",
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         },
@@ -83,6 +86,11 @@ export class ApiClient {
       if (error instanceof ApiError && error.status === 403) return "viewer";
       throw error;
     }
+  }
+
+  // The public status page (ADR-0013); needs no key.
+  statusPage(signal?: AbortSignal) {
+    return this.get<StatusPage>("/api/v1/status", signal);
   }
 
   createMonitor(input: MonitorInput) {

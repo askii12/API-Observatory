@@ -18,6 +18,8 @@ const monitor: Monitor = {
   failure_threshold: 3,
   recovery_threshold: 1,
   slo_target: 99.5,
+  public: false,
+  public_name: null,
   next_run_at: "2026-12-10T12:00:00Z",
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",

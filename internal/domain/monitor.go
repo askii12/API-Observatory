@@ -27,11 +27,18 @@ type Monitor struct {
 	RecoveryThreshold int  `json:"recovery_threshold"`
 	// SLOTarget is the availability objective in percent (ADR-0008), or nil
 	// for no SLO.
-	SLOTarget *float64  `json:"slo_target"`
-	NextRunAt time.Time `json:"next_run_at"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	SLOTarget *float64 `json:"slo_target"`
+	// Public monitors are shown on the public status page (ADR-0013),
+	// under PublicName when set, else Name.
+	Public     bool      `json:"public"`
+	PublicName *string   `json:"public_name"`
+	NextRunAt  time.Time `json:"next_run_at"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
+
+// MaxPublicNameLength bounds Monitor.PublicName, in characters.
+const MaxPublicNameLength = 100
 
 // ErrNotFound is returned when the requested entity does not exist. Repositories
 // return it (possibly wrapped) instead of storage-specific errors such as

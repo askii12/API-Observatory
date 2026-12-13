@@ -40,6 +40,8 @@ tags:
     description: Keys that authenticate requests to the API.
   - name: Health
     description: Liveness and readiness checks for orchestrators.
+  - name: Status
+    description: The public status page (ADR-0013), without an API key.
 
 paths:
   /healthz:
@@ -94,6 +96,34 @@ paths:
                 $ref: "#/components/schemas/HealthStatus"
               example:
                 status: not_ready
+
+  /api/v1/status:
+    get:
+      tags: [Status]
+      summary: Public status page
+      description: |
+        The status of the monitors marked `public` (ADR-0013): overall state,
+        90 days of daily availability per monitor, and recent `down`
+        incidents. Needs no API key. Computed at most every 30 seconds per
+        API process and sent with `Cache-Control: public, max-age=30`.
+      operationId: getStatusPage
+      security: []
+      responses:
+        "200":
+          description: The status page; empty lists when no monitor is public.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+            Cache-Control:
+              schema:
+                type: string
+              example: public, max-age=30
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusPage"
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /api/v1/monitors:
     get:
@@ -1203,6 +1233,8 @@ components:
         - failure_threshold
         - recovery_threshold
         - slo_target
+        - public
+        - public_name
         - next_run_at
         - created_at
         - updated_at
@@ -1233,6 +1265,10 @@ components:
           $ref: "#/components/schemas/RecoveryThreshold"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
+        public:
+          $ref: "#/components/schemas/Public"
+        public_name:
+          $ref: "#/components/schemas/PublicName"
         next_run_at:
           type: string
           format: date-time
@@ -1269,6 +1305,10 @@ components:
           $ref: "#/components/schemas/RecoveryThreshold"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
+        public:
+          $ref: "#/components/schemas/Public"
+        public_name:
+          $ref: "#/components/schemas/PublicName"
 
     UpdateMonitorRequest:
       type: object
@@ -1296,6 +1336,102 @@ components:
           allOf:
             - $ref: "#/components/schemas/SLOTarget"
           description: Omitted keeps the current value; null clears it.
+
+        public:
+          allOf:
+            - $ref: "#/components/schemas/Public"
+          description: Omitted keeps the current value.
+        public_name:
+          allOf:
+            - $ref: "#/components/schemas/PublicName"
+          description: Omitted keeps the current value; null or blank clears it.
+
+    Public:
+      type: boolean
+      default: false
+      description: Show the monitor on the public status page (ADR-0013).
+
+    PublicName:
+      type: [string, "null"]
+      maxLength: 100
+      description: Name shown on the status page instead of `name`; trimmed, blank means none. At most 100 characters.
+      examples: [Payments API]
+
+    StatusPage:
+      type: object
+      required: [status, updated_at, monitors, incidents]
+      description: Holds no IDs, URLs, error messages or locations.
+      properties:
+        status:
+          type: string
+          enum: [operational, partial_outage, major_outage]
+          description: "`major_outage` when every enabled public monitor is down, `partial_outage` when some are."
+        updated_at:
+          type: string
+          format: date-time
+          description: When the page was computed; it is cached for 30 seconds.
+        monitors:
+          type: array
+          description: Public monitors, by name.
+          items:
+            $ref: "#/components/schemas/StatusMonitor"
+        incidents:
+          type: array
+          description: "`down` incidents of public monitors, open or resolved in the last 14 days, newest first; at most 50."
+          items:
+            $ref: "#/components/schemas/StatusIncident"
+
+    StatusMonitor:
+      type: object
+      required: [name, status, uptime, days]
+      properties:
+        name:
+          type: string
+          description: "`public_name`, or `name` without one."
+        status:
+          type: string
+          enum: [operational, down, paused]
+          description: "`down` with an open `down` incident, `paused` when disabled."
+        uptime:
+          type: [number, "null"]
+          description: Successful checks over all checks in `days`, 0 to 1; null without checks.
+        days:
+          type: array
+          minItems: 90
+          maxItems: 90
+          description: The last 90 UTC days, oldest first, ending today.
+          items:
+            $ref: "#/components/schemas/StatusDay"
+
+    StatusDay:
+      type: object
+      required: [date, checks, failures, availability]
+      properties:
+        date:
+          type: string
+          format: date
+        checks:
+          type: integer
+          description: Checks in all locations that day.
+        failures:
+          type: integer
+        availability:
+          type: [number, "null"]
+          description: Successful checks over checks, 0 to 1; null without checks.
+
+    StatusIncident:
+      type: object
+      required: [monitor, opened_at, resolved_at]
+      properties:
+        monitor:
+          type: string
+          description: The monitor's name on the status page.
+        opened_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: [string, "null"]
+          format: date-time
 
     SLOTarget:
       type: [number, "null"]

@@ -110,6 +110,11 @@ export function MonitorDetail() {
       <header className="detail-header">
         <h2>{monitor.name}</h2>
         <StatusBadge state={monitorState(monitor.enabled, open, results[0]?.status)} />
+        {monitor.public && (
+          <Link className="public-badge" to="/status" title="Shown on the public status page">
+            Public{monitor.public_name ? `: ${monitor.public_name}` : ""}
+          </Link>
+        )}
         {role === "admin" && (
           <div className="toolbar">
             <Link className="button" to={`/monitors/${monitor.id}/edit`}>

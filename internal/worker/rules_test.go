@@ -27,6 +27,9 @@ type fakeRuleStore struct {
 	hasBaselines bool
 	refreshErr   error
 	refreshes    int
+
+	dailyErr       error
+	dailyRefreshes []time.Time
 }
 
 func (f *fakeRuleStore) TryLock(context.Context) (func(), bool, error) {
@@ -144,6 +147,14 @@ func (f *fakeRuleStore) RefreshLatencyBaselines(_ context.Context, now time.Time
 	return 1, nil
 }
 
+func (f *fakeRuleStore) RefreshDailyChecks(_ context.Context, now time.Time) (int, error) {
+	if f.dailyErr != nil {
+		return 0, f.dailyErr
+	}
+	f.dailyRefreshes = append(f.dailyRefreshes, now)
+	return 2, nil
+}
+
 func (f *fakeRuleStore) ListAnomalyCandidates(context.Context, time.Time) ([]domain.AnomalyCandidate, error) {
 	return f.anomalies, nil
 }
@@ -207,4 +218,42 @@ func TestRuleEvaluatorRefreshesBaselinesHourly(t *testing.T) {
 		t.Errorf("failed refresh: err %v, applied %d; want an error and both burn levels", err, len(failing.applied))
 	}
 	assertMetric(t, "refresh errors", testutil.ToFloat64(m3.baselineRefreshes.WithLabelValues(ruleRunError)), 1)
+}
+
+func TestRuleEvaluatorRefreshesDailyChecks(t *testing.T) {
+	store := &fakeRuleStore{}
+	e, metrics := newTestRuleEvaluator(t, store)
+	clock := time.Date(2026, 12, 11, 23, 55, 0, 0, time.UTC)
+	e.now = func() time.Time { return clock }
+
+	for _, step := range []struct {
+		advance time.Duration
+		want    int
+	}{
+		{0, 1},
+		{time.Minute, 1},
+		{9 * time.Minute, 2}, // ten minutes on, past midnight
+		{5 * time.Minute, 2},
+	} {
+		clock = clock.Add(step.advance)
+		if err := e.evaluate(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.dailyRefreshes) != step.want {
+			t.Errorf("at %s: %d refreshes, want %d", clock.Format(time.TimeOnly), len(store.dailyRefreshes), step.want)
+		}
+	}
+	assertMetric(t, "daily refreshes", testutil.ToFloat64(metrics.dailyRefreshes.WithLabelValues(ruleRunCompleted)), 2)
+
+	// A failed refresh is reported, retried next round, and rules still run.
+	failing := &fakeRuleStore{dailyErr: errors.New("timeout"), candidates: []domain.BurnCandidate{burning("hot")}}
+	e2, m2 := newTestRuleEvaluator(t, failing)
+	if err := e2.evaluate(context.Background()); err == nil || len(failing.applied) != 2 {
+		t.Errorf("failed refresh: err %v, applied %d", err, len(failing.applied))
+	}
+	assertMetric(t, "daily refresh errors", testutil.ToFloat64(m2.dailyRefreshes.WithLabelValues(ruleRunError)), 1)
+	failing.dailyErr = nil
+	if err := e2.evaluate(context.Background()); err != nil || len(failing.dailyRefreshes) != 1 {
+		t.Errorf("retry: %v, %d refreshes", err, len(failing.dailyRefreshes))
+	}
 }

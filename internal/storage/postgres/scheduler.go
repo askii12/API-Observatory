@@ -106,7 +106,7 @@ func (s *MonitorScheduler) ClaimDue(
         SELECT
             m.id, m.name, m.url, m.interval_seconds, m.timeout_ms, m.enabled,
             m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
-            claimed.next_run_at, m.created_at, m.updated_at, m.slo_target
+            claimed.next_run_at, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name
         FROM claimed
         JOIN monitors AS m ON m.id = claimed.monitor_id
         ORDER BY claimed.next_run_at ASC, m.id ASC

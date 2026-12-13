@@ -1,4 +1,4 @@
-import { NavLink, Navigate, Route, Routes } from "react-router";
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { useAuth } from "./auth";
 import { SignIn } from "./components/SignIn";
 import { ChannelFormPage } from "./pages/ChannelForm";
@@ -7,9 +7,26 @@ import { Incidents } from "./pages/Incidents";
 import { MonitorDetail } from "./pages/MonitorDetail";
 import { MonitorFormPage } from "./pages/MonitorForm";
 import { MonitorList } from "./pages/MonitorList";
+import { StatusPage } from "./pages/Status";
 
 export function App() {
   const { client, role, signOut } = useAuth();
+  const { pathname } = useLocation();
+
+  // The public status page needs no key (ADR-0013).
+  if (pathname === "/status") {
+    return (
+      <>
+        <header className="topbar">
+          <span className="brand">API Observatory</span>
+          {client && <Link to="/">Dashboard</Link>}
+        </header>
+        <main className="content">
+          <StatusPage />
+        </main>
+      </>
+    );
+  }
   if (!client) return <SignIn />;
 
   return (
@@ -22,6 +39,7 @@ export function App() {
           </NavLink>
           <NavLink to="/incidents">Incidents</NavLink>
           {role === "admin" && <NavLink to="/channels">Channels</NavLink>}
+          <NavLink to="/status">Status</NavLink>
         </nav>
         <button type="button" className="link" onClick={signOut}>
           Sign out

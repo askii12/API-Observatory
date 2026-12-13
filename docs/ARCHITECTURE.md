@@ -33,23 +33,26 @@ flowchart LR
 - Incident queries and notification channel CRUD; sends test events to channels on request.
 - AI incident summaries on request (ADR-0012): `internal/summary` sends aggregates of an incident's checks, never the monitor URL, to the Claude API and stores the plain-text answer on the incident. Off unless `AI_SUMMARIES_ENABLED`.
 - Query monitor and result data, analytics and availability SLOs.
+- The public status page (ADR-0013): `GET /api/v1/status`, without a key, for monitors marked `public`; computed at most every 30 seconds per process and cached.
 - Health/readiness endpoints.
 - Prometheus metrics endpoint.
 
 ### Web dashboard
 - Static React + TypeScript app in `web/`, served by its own nginx container that also proxies `/api` to the API, so the browser sees one origin (ADR-0007).
 - Views over the public API, plus monitor and notification channel changes for `admin` keys; signs in with an API key kept in `sessionStorage`.
+- `/status`, the public status page (ADR-0013), is the one view that needs no key.
 
 ### Worker process
 - Finds monitors due for execution in its location (`WORKER_LOCATION`, ADR-0011): every monitor has a schedule per location in `monitor_locations`, so each location checks every monitor. On every poll a worker marks its location active in `worker_locations` and adds the schedules its location is missing.
 - Runs bounded HTTP probes.
 - Normalizes outcomes.
 - Persists results.
-- Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005), and schedules of locations inactive for 24 hours (ADR-0011): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).
+- Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005), schedules of locations inactive for 24 hours (ADR-0011), and daily check counts older than 90 days (ADR-0013): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).
 - Applies results to alert rules and delivers queued notifications (`internal/notify`): a notifier loop claims due outbox rows with leases, sends signed webhooks and schedules retries (ADR-0004).
 - Runs a rule loop once a minute (`internal/worker/rules.go`), one worker at a time (advisory lock). It opens or resolves rule incidents, with their notifications, in a transaction that locks the monitor row:
   - SLO burn rates (ADR-0009): counts the checks of monitors with an SLO in one query; `slo_burn_fast` and `slo_burn_slow` incidents.
   - Latency anomalies (ADR-0010): compares the median of recent successful checks with a 7-day baseline (median and MAD) recomputed hourly into `latency_baselines`; `latency_anomaly` incidents.
+  - Daily check counts (ADR-0013): every 10 minutes recomputes yesterday's and today's counts into `monitor_daily_checks`, for the status page.
 - Emits worker metrics and structured logs.
 
 ### PostgreSQL
@@ -59,6 +62,7 @@ flowchart LR
 - `probe_results`: immutable record of each execution, with the `location` it ran from. Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
 - `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures in a majority of active locations, ADR-0004, ADR-0011), an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) or a latency anomaly (`latency_anomaly`, ADR-0010); at most one open per monitor and kind. An admin may add an AI summary (`summary`, `summary_model`, `summary_created_at`, ADR-0012).
 - `latency_baselines`: each monitor's usual latency (median and MAD of the past week's successful checks), recomputed hourly by the rule loop (ADR-0010).
+- `monitor_daily_checks`: checks and failures per monitor and UTC day, all locations together, kept 90 days whatever the probe result retention, for the status page (ADR-0013).
 - `notification_channels`: webhook targets; every enabled channel receives every incident (ADR-0004). The signing secret is stored but never returned by the API.
 - `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker. Sent and failed rows are deleted after `RETENTION_NOTIFICATIONS` (30 days); incidents are kept.
 - `api_keys`: API keys with their role (`admin` or `viewer`), stored as SHA-256 hashes; the key itself is shown once, when created (ADR-0006).
@@ -92,6 +96,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - `enabled`: whether checks are scheduled
 - `alerts_enabled`, `failure_threshold`, `recovery_threshold`: the alert rule (defaults: on, 3, 1)
 - `slo_target`: availability objective in percent over a rolling 28 days, or null for none (ADR-0008). `GET /api/v1/monitors/{id}/slo` reports availability, error budget and burn rates for the last 1 h, 6 h, 24 h and 72 h, counted from `probe_results` in one query
+- `public`, `public_name`: shown on the public status page, under `public_name` when set (ADR-0013)
 - `created_at`, `updated_at`: UTC timestamps
 - `next_run_at`: UTC timestamp; the earliest of its active locations. `GET /api/v1/monitors/{id}/locations` reports each active location's latest check and `down` state
 
@@ -179,6 +184,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_worker_rule_run_duration_seconds` | histogram | Duration of completed rule rounds |
 | `observatory_worker_latency_baseline_refreshes_total{result}` | counter | Hourly baseline refreshes: `completed` or `error` |
 | `observatory_worker_latency_baseline_refresh_duration_seconds` | histogram | Duration of completed baseline refreshes |
+| `observatory_worker_daily_checks_refreshes_total{result}` | counter | Refreshes of daily check counts for the status page: `completed` or `error` (ADR-0013) |
 | `observatory_notifier_deliveries_total{outcome}` | counter | Recorded delivery attempts: `sent`, `retry` (failed, retried later) or `failed` (given up) |
 | `observatory_notifier_record_failures_total{reason}` | counter | Attempts whose outcome was not recorded: `lease_lost` (another worker took over and counts it) or `error` |
 | `observatory_notifier_claim_errors_total` | counter | Failed claims of due notifications |
@@ -187,7 +193,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_notifications_pending` | gauge | Notifications not yet sent or given up, including those waiting for a retry |
 | `observatory_notifications_overdue_seconds` | gauge | How long the most overdue pending notification has been due; grows when delivery stalls |
 | `observatory_alerting_state_errors_total` | counter | Scrapes in which the three gauges above could not be read |
-| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results`, `notifications` or `monitor_locations` (inactive locations) |
+| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results`, `notifications`, `monitor_locations` (inactive locations) or `monitor_daily_checks` |
 | `observatory_retention_runs_total{result}` | counter | Pruning rounds: `completed`, `skipped` (another worker holds the lock) or `error` |
 | `observatory_retention_last_success_timestamp_seconds` | gauge | This worker's last completed round; with several workers only the lock holder advances it, so alert on `max()` |
 
@@ -239,7 +245,7 @@ Worker (`cmd/worker`):
 - Do not forward ambient credentials, cookies, or internal headers.
 - Sanitize error messages and never log authorization headers or secrets.
 - Webhook delivery uses the same protections as probes (`probe.SafeHTTP`: public addresses only, the validated IP is dialed, no redirects, no proxy) and a 10 s timeout. Requests carry the monitor's ID and name, never its URL. The channel secret is write-only in the API and only signs requests (HMAC-SHA256); delivery errors are stored and logged without the channel URL.
-- Every `/api/v1` request is authenticated with an API key (`Authorization: Bearer`) and each route states the role it needs, `admin` or `viewer` (ADR-0006). Health checks and the metrics server stay open; keep the metrics port off public networks. Request logs and spans carry the key ID, never the key.
+- Every `/api/v1` request is authenticated with an API key (`Authorization: Bearer`) and each route states the role it needs, `admin` or `viewer` (ADR-0006). Health checks, the public status page and the metrics server stay open; keep the metrics port off public networks. The status page returns only the public names, states and daily availability of monitors marked `public`, and the start and end of their `down` incidents: no IDs, URLs, error messages, locations or summaries; its cache bounds the load anonymous clients can cause. Request logs and spans carry the key ID, never the key.
 - Apply rate limits before public deployment.
 
 ## 8. Deployment topology

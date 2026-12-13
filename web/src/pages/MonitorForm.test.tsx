@@ -17,6 +17,8 @@ const existing: Monitor = {
   failure_threshold: 5,
   recovery_threshold: 2,
   slo_target: null,
+  public: false,
+  public_name: null,
   next_run_at: "2026-12-10T12:00:00Z",
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -53,6 +55,10 @@ describe("validateMonitor", () => {
     );
     expect(validateMonitor({ ...DEFAULTS, name: "x".repeat(121), url: "https://a.example" }).name).toBeDefined();
     expect(validateMonitor({ ...DEFAULTS, name: "x", url: "example.com" }).url).toBeDefined();
+    // The public name counts characters, like the API.
+    const valid = { ...DEFAULTS, name: "x", url: "https://a.example" };
+    expect(validateMonitor({ ...valid, public_name: "я".repeat(100) })).toEqual({});
+    expect(validateMonitor({ ...valid, public_name: "a".repeat(101) }).public_name).toBeDefined();
   });
 });
 
@@ -90,6 +96,30 @@ describe("monitor management", () => {
 
     expect(await screen.findByRole("heading", { name: "search" })).toBeInTheDocument();
     expect(bodyOf(fetchFn, "POST")).toEqual({ ...DEFAULTS, name: "search", url: "https://search.example.com" });
+  });
+
+  it("publishes a monitor under a public name", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const user = userEvent.setup();
+    const fetchFn = fakeFetch({
+      ...admin,
+      "/api/v1/monitors": (_url, init) =>
+        init?.method === "POST" ? { status: 201, body: { ...existing, id: "m9" } } : { status: 200, body: [] },
+      "/api/v1/incidents": empty,
+      "/api/v1/monitors/m9": { ...existing, id: "m9", public: true, public_name: "Payments" },
+      "/api/v1/monitors/m9/results": empty,
+      "/api/v1/monitors/m9/incidents": empty,
+    });
+    renderApp(<App />, fetchFn, "/monitors/new");
+
+    await user.type(await screen.findByLabelText("Name"), "payments-internal");
+    await user.type(screen.getByLabelText("URL"), "https://payments.example.com");
+    await user.click(screen.getByLabelText(/Public: show on the status page/));
+    await user.type(screen.getByLabelText("Public name"), " Payments ");
+    await user.click(screen.getByRole("button", { name: "Create monitor" }));
+
+    expect(await screen.findByRole("link", { name: "Public: Payments" })).toHaveAttribute("href", "/status");
+    expect(bodyOf(fetchFn, "POST")).toMatchObject({ public: true, public_name: "Payments" });
   });
 
   it("does not send an invalid form", async () => {
@@ -156,6 +186,8 @@ describe("monitor management", () => {
       failure_threshold: 5,
       recovery_threshold: 2,
       slo_target: null,
+      public: false,
+      public_name: null,
     });
   });
 

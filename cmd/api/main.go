@@ -197,6 +197,7 @@ func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer) http.Handler {
 	sloHandler := httptransport.NewSLOHandler(monitorRepo, sloRepo)
 	locationHandler := httptransport.NewLocationHandler(monitorRepo)
 	summaryHandler := httptransport.NewSummaryHandler(incidentRepo, summarizer)
+	statusHandler := httptransport.NewStatusHandler(postgres.NewStatusRepository(db))
 	channelHandler := httptransport.NewNotificationChannelHandler(
 		channelRepo,
 		notify.NewChannelTester(
@@ -214,6 +215,8 @@ func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer) http.Handler {
 	mux.HandleFunc("GET /healthz", healthHandler.Live)
 	// Health endpoints are open: orchestrators call them without credentials.
 	mux.HandleFunc("GET /readyz", healthHandler.Ready)
+	// The public status page (ADR-0013): open, read-only, cached.
+	mux.HandleFunc("GET /api/v1/status", statusHandler.Get)
 
 	// Every API route states the role it needs (ADR-0006).
 	route := func(pattern string, role domain.Role, handler http.HandlerFunc) {

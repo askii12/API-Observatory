@@ -172,3 +172,25 @@ tr.has-summary td { border-bottom: none; }
 .summary-row td { padding-top: 0; }
 .summary { margin: 0 0 0.4rem; max-width: 70ch; }
 button.small { font-size: 0.8rem; padding: 0.15rem 0.5rem; }
+
+/* Public status page (ADR-0013). */
+.status-page { max-width: 760px; }
+.overall { padding: 0.75rem 1rem; border-radius: 8px; color: #fff; font-weight: 600; }
+.overall.operational { background: var(--ok); }
+.overall.partial_outage { background: var(--warn); }
+.overall.major_outage { background: var(--bad); }
+.status-monitors, .status-incidents { list-style: none; padding: 0; }
+.status-monitors > li { padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+.status-row { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.85rem; }
+.status-row strong { font-size: 1rem; }
+.state.operational { color: var(--ok); }
+.state.down { color: var(--bad); font-weight: 600; }
+.state.paused { color: var(--muted); }
+.days { display: flex; gap: 2px; list-style: none; padding: 0; margin: 0.5rem 0 0.25rem; height: 32px; }
+.days .day { flex: 1; border-radius: 2px; }
+.day.ok { background: var(--ok); }
+.day.warn { background: var(--warn); }
+.day.bad { background: var(--bad); }
+.day.none { background: var(--empty); }
+.status-incidents li { padding: 0.4rem 0; }
+.public-badge { font-size: 0.8rem; margin-left: 0.5rem; }

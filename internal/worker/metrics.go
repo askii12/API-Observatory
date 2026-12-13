@@ -23,6 +23,7 @@ type Metrics struct {
 	ruleDuration      prometheus.Histogram
 	baselineRefreshes *prometheus.CounterVec
 	baselineDuration  prometheus.Histogram
+	dailyRefreshes    *prometheus.CounterVec
 	info              *prometheus.GaugeVec
 }
 
@@ -133,6 +134,12 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Help:      "Duration of completed latency baseline refreshes.",
 			Buckets:   []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
 		}),
+		dailyRefreshes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "daily_checks_refreshes_total",
+			Help:      "Refreshes of the status page's daily check counts (ADR-0013): completed or error.",
+		}, []string{"result"}),
 	}
 
 	// Create every labelled series up front, so they are exported as 0
@@ -153,6 +160,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	}
 	for _, result := range []string{ruleRunCompleted, ruleRunError} {
 		m.baselineRefreshes.WithLabelValues(result)
+		m.dailyRefreshes.WithLabelValues(result)
 	}
 
 	if registerer != nil {
@@ -171,6 +179,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.ruleDuration,
 			m.baselineRefreshes,
 			m.baselineDuration,
+			m.dailyRefreshes,
 		)
 	}
 

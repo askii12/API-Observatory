@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-13: M0–M6 are done. Notes in italics record where the implementation differs from the item's wording.
+Status as of 2026-12-13: M0–M7 are done. Notes in italics record where the implementation differs from the item's wording.
 
 ## M0 — Foundation
 - [x] Confirm repository baseline and Go version — *`go.mod` requires Go 1.26; CI and Docker build with Go 1.27*
@@ -51,3 +51,6 @@ Status as of 2026-12-13: M0–M6 are done. Notes in italics record where the imp
 - [x] SLO and error-budget views — *availability over a rolling 28 days, burn rates for 1 h–72 h, shown on the monitor page (ADR-0008); burn-rate alerts as incidents, fast and slow levels (ADR-0009)*
 - [x] Anomaly detection — *latency against a 7-day median and MAD baseline, as `latency_anomaly` incidents (ADR-0010)*
 - [x] AI-assisted incident summaries — *on request by an admin, written by the Claude API from aggregates of the incident's checks, never the monitor URL; off unless enabled (ADR-0012)*
+
+## M7 — Sharing status
+- [x] Public status page — *monitors marked `public`, 90 days of daily availability and recent `down` incidents at `/status`, without a key (ADR-0013)*

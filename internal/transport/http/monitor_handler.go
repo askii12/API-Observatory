@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -29,6 +30,7 @@ type createMonitorRequest struct {
 
 	alertFields
 	SLOTarget optionalNumber `json:"slo_target"`
+	publicFields
 }
 
 type updateMonitorRequest struct {
@@ -40,6 +42,7 @@ type updateMonitorRequest struct {
 
 	alertFields
 	SLOTarget optionalNumber `json:"slo_target"`
+	publicFields
 }
 
 // alertFields are optional in both requests, so clients written before
@@ -66,6 +69,54 @@ func (a alertFields) apply(monitor *domain.Monitor) {
 
 func (a alertFields) complete() bool {
 	return a.AlertsEnabled != nil && a.FailureThreshold != nil && a.RecoveryThreshold != nil
+}
+
+// publicFields put a monitor on the public status page (ADR-0013). Like
+// the alert fields, omitted on update they keep the current values;
+// public_name null or blank clears it.
+type publicFields struct {
+	Public     *bool          `json:"public"`
+	PublicName optionalString `json:"public_name"`
+}
+
+func (p publicFields) complete() bool {
+	return p.Public != nil && p.PublicName.Set
+}
+
+// apply sets the fields that were given on monitor; ok is false for a
+// public name that is too long.
+func (p publicFields) apply(monitor *domain.Monitor) (ok bool) {
+	if p.Public != nil {
+		monitor.Public = *p.Public
+	}
+	if p.PublicName.Set {
+		monitor.PublicName = nil
+		if p.PublicName.Value != nil {
+			name := strings.TrimSpace(*p.PublicName.Value)
+			if utf8.RuneCountInString(name) > domain.MaxPublicNameLength {
+				return false
+			}
+			if name != "" {
+				monitor.PublicName = &name
+			}
+		}
+	}
+	return true
+}
+
+// optionalString tells an omitted field from null, like optionalNumber.
+type optionalString struct {
+	Set   bool
+	Value *string
+}
+
+func (o *optionalString) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	o.Value = nil
+	if string(data) == "null" {
+		return nil
+	}
+	return json.Unmarshal(data, &o.Value)
 }
 
 // optionalNumber tells an omitted field (Set false) from null (Set true,
@@ -206,8 +257,9 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 		SLOTarget:         req.SLOTarget.Value,
 	}
 	req.alertFields.apply(monitor)
+	publicOK := req.publicFields.apply(monitor)
 
-	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	if !publicOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
@@ -283,7 +335,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Omitted alert fields and SLO target keep their current values.
-	if !req.alertFields.complete() || !req.SLOTarget.Set {
+	if !req.alertFields.complete() || !req.SLOTarget.Set || !req.publicFields.complete() {
 		current, err := h.repo.GetByID(r.Context(), id)
 		if errors.Is(err, domain.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "monitor not found")
@@ -297,13 +349,15 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		monitor.FailureThreshold = current.FailureThreshold
 		monitor.RecoveryThreshold = current.RecoveryThreshold
 		monitor.SLOTarget = current.SLOTarget
+		monitor.Public = current.Public
+		monitor.PublicName = current.PublicName
 	}
 	req.alertFields.apply(monitor)
 	if req.SLOTarget.Set {
 		monitor.SLOTarget = req.SLOTarget.Value
 	}
 
-	if !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	if !req.publicFields.apply(monitor) || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return

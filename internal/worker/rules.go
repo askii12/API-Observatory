@@ -28,6 +28,9 @@ type RuleStore interface {
 	RefreshLatencyBaselines(ctx context.Context, now time.Time) (int, error)
 	ListAnomalyCandidates(ctx context.Context, now time.Time) ([]domain.AnomalyCandidate, error)
 	Apply(ctx context.Context, d domain.RuleDecision, at time.Time) (domain.IncidentChange, error)
+	// RefreshDailyChecks recomputes yesterday's and today's daily check
+	// counts for the status page (ADR-0013).
+	RefreshDailyChecks(ctx context.Context, now time.Time) (int, error)
 }
 
 // RuleEvaluator opens and resolves SLO burn-rate (ADR-0009) and latency
@@ -44,6 +47,9 @@ type RuleEvaluator struct {
 	// refresh that stores none (no monitor has enough checks) is not
 	// repeated every round.
 	lastRefresh time.Time
+	// lastDailyRefresh is when this evaluator last refreshed daily check
+	// counts. Several workers may each refresh: the refresh is idempotent.
+	lastDailyRefresh time.Time
 }
 
 func NewRuleEvaluator(store RuleStore, logger *slog.Logger, metrics *Metrics) (*RuleEvaluator, error) {
@@ -130,6 +136,9 @@ func (e *RuleEvaluator) evaluate(ctx context.Context) (err error) {
 	if err := e.refreshBaselines(ctx, now); err != nil {
 		failed = errors.Join(failed, err)
 	}
+	if err := e.refreshDailyChecks(ctx, now); err != nil {
+		failed = errors.Join(failed, err)
+	}
 	anomalies, err := e.store.ListAnomalyCandidates(ctx, now)
 	if err != nil {
 		failed = errors.Join(failed, err)
@@ -209,5 +218,20 @@ func (e *RuleEvaluator) refreshBaselines(ctx context.Context, now time.Time) err
 	e.metrics.baselineRefreshes.WithLabelValues(ruleRunCompleted).Inc()
 	e.metrics.baselineDuration.Observe(time.Since(started).Seconds())
 	e.logger.InfoContext(ctx, "latency baselines refreshed", "baselines", stored, "duration", time.Since(started))
+	return nil
+}
+
+// refreshDailyChecks recomputes daily check counts every
+// domain.DailyChecksRefreshInterval.
+func (e *RuleEvaluator) refreshDailyChecks(ctx context.Context, now time.Time) error {
+	if !e.lastDailyRefresh.IsZero() && now.Sub(e.lastDailyRefresh) < domain.DailyChecksRefreshInterval {
+		return nil
+	}
+	if _, err := e.store.RefreshDailyChecks(ctx, now); err != nil {
+		e.metrics.dailyRefreshes.WithLabelValues(ruleRunError).Inc()
+		return err
+	}
+	e.lastDailyRefresh = now
+	e.metrics.dailyRefreshes.WithLabelValues(ruleRunCompleted).Inc()
 	return nil
 }

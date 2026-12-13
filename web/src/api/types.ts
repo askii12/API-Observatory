@@ -13,6 +13,9 @@ export interface Monitor {
   recovery_threshold: number;
   // Availability objective in percent (ADR-0008); null for no SLO.
   slo_target: number | null;
+  // Shown on the public status page (ADR-0013), as public_name when set.
+  public: boolean;
+  public_name: string | null;
   next_run_at: string;
   created_at: string;
   updated_at: string;
@@ -114,6 +117,8 @@ export interface MonitorInput {
   failure_threshold: number;
   recovery_threshold: number;
   slo_target: number | null;
+  public: boolean;
+  public_name: string | null;
 }
 
 export function monitorInput(monitor: Monitor): MonitorInput {
@@ -127,6 +132,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     failure_threshold,
     recovery_threshold,
     slo_target,
+    public: isPublic,
+    public_name,
   } = monitor;
   return {
     name,
@@ -138,6 +145,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     failure_threshold,
     recovery_threshold,
     slo_target,
+    public: isPublic,
+    public_name,
   };
 }
 
@@ -182,4 +191,34 @@ export interface SLOReport {
     remaining_ratio: number | null;
   };
   burn_rates: { period: string; total_checks: number; failed_checks: number; burn_rate: number | null }[];
+}
+
+// The public status page (ADR-0013): no IDs, URLs or error messages.
+export interface StatusPage {
+  status: "operational" | "partial_outage" | "major_outage";
+  updated_at: string;
+  monitors: StatusMonitor[];
+  incidents: StatusIncident[];
+}
+
+export interface StatusMonitor {
+  name: string;
+  status: "operational" | "down" | "paused";
+  // 0 to 1 over the 90 days; null without checks.
+  uptime: number | null;
+  // 90 UTC days, oldest first.
+  days: StatusDay[];
+}
+
+export interface StatusDay {
+  date: string;
+  checks: number;
+  failures: number;
+  availability: number | null;
+}
+
+export interface StatusIncident {
+  monitor: string;
+  opened_at: string;
+  resolved_at: string | null;
 }
