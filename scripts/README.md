@@ -30,4 +30,4 @@ How it works:
 - **Request mix:** monitor list 20%, monitor 30%, results 30%, analytics 20%, over random test monitors.
 - **Own data, cleaned up.** Monitors are created disabled (`loadtest-<timestamp>-NNN`), so the worker never probes them, and deleted at the end, also after Ctrl+C; their probe results go with them (`ON DELETE CASCADE`).
 
-Profile the API during a run with pprof (`PPROF_ENABLED=true`, see `docs/ARCHITECTURE.md`, "Profiling"). Measured baseline: `docs/PERFORMANCE.md`.
+One API key is limited to 20 requests per second (ADR-0015): start the API under test with `RATE_LIMIT_ENABLED=false`, or every request past the limit is answered `429`. Profile the API during a run with pprof (`PPROF_ENABLED=true`, see `docs/ARCHITECTURE.md`, "Profiling"). Measured baseline: `docs/PERFORMANCE.md`.

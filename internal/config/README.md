@@ -32,6 +32,13 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | `PPROF_ENABLED` | `false` | Serve `net/http/pprof` under `/debug/pprof/` on the metrics server; see `docs/ARCHITECTURE.md`, "Profiling" |
 | `AI_SUMMARIES_ENABLED` | `false` | Allow `POST /api/v1/incidents/{id}/summary` (ADR-0012). When on, incident aggregates (never monitor URLs) are sent to the Claude API, billed per call; credentials come from `ANTHROPIC_API_KEY`. Off: the endpoint answers 503 |
 | `AI_SUMMARY_MODEL` | `claude-opus-5-5` | Claude model that writes summaries |
+| `RATE_LIMIT_ENABLED` | `true` | Rate limits on `/api/v1` (ADR-0015); refused requests get `429` with `Retry-After` |
+| `RATE_LIMIT_KEY_RPS`, `RATE_LIMIT_KEY_BURST` | `20`, `100` | Requests per second, and burst, per API key |
+| `RATE_LIMIT_IP_RPS`, `RATE_LIMIT_IP_BURST` | `5`, `30` | The same per client address, for the open status page |
+| `RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_AUTH_BURST` | `10`, `10` | Failed authentications per minute, and burst, per client address; past them even a valid key gets `429` |
+| `TRUSTED_PROXIES` | empty | Comma-separated addresses or CIDR ranges of reverse proxies, such as the dashboard's nginx. Only from these is `X-Forwarded-For` read. Too narrow: everyone behind the proxy shares one address; too wide: clients choose their own. Docker Compose trusts the dashboard container (`172.30.0.10`) |
+
+Limits are kept per API process (ADR-0015). Rates may be fractional, bursts are whole numbers of at least 1.
 
 ## Worker (`cmd/worker`)
 

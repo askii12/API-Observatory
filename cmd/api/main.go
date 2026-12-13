@@ -128,13 +128,19 @@ func run() error {
 		summarizer = summary.NewClaude(cfg.AISummaries.Model, registry)
 	}
 
+	// Nil when rate limiting is off: it then limits nothing (ADR-0015).
+	var rateLimiter *httptransport.RateLimiter
+	if cfg.RateLimit != nil {
+		rateLimiter = httptransport.NewRateLimiter(*cfg.RateLimit, registry)
+	}
+
 	// Trace is outermost, so request logs carry the trace ID; Instrument
 	// wraps the router directly to see the matched route.
 	handler := httptransport.Trace(
 		otel.GetTracerProvider(),
 		httptransport.RequestLogger(
 			logger,
-			httptransport.Instrument(httpMetrics, newRouter(db, summarizer, cfg.Notify)),
+			httptransport.Instrument(httpMetrics, newRouter(db, summarizer, cfg.Notify, rateLimiter)),
 		),
 	)
 
@@ -162,6 +168,7 @@ func run() error {
 		"tracing", cfg.Tracing.Enabled,
 		"pprof", cfg.PprofEnabled,
 		"ai_summaries", cfg.AISummaries.Enabled,
+		"rate_limits", cfg.RateLimit != nil,
 		"log_level", cfg.Log.Level.String(),
 	)
 
@@ -173,7 +180,12 @@ func run() error {
 	return nil
 }
 
-func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer, notifyConfig config.Notify) http.Handler {
+func newRouter(
+	db *sql.DB,
+	summarizer domain.IncidentSummarizer,
+	notifyConfig config.Notify,
+	limits *httptransport.RateLimiter,
+) http.Handler {
 	// Initialize repositories.
 	monitorRepo := postgres.NewMonitorRepository(db)
 	probeResultRepo := postgres.NewProbeResultRepository(db)
@@ -213,15 +225,16 @@ func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer, notifyConfig co
 	)
 	apiKeyHandler := httptransport.NewAPIKeyHandler(apiKeyRepo)
 	healthHandler := httptransport.NewHealthHandler(db)
-	authn := httptransport.NewAuthenticator(apiKeyRepo)
+	authn := httptransport.NewAuthenticator(apiKeyRepo, limits)
 
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", healthHandler.Live)
 	// Health endpoints are open: orchestrators call them without credentials.
 	mux.HandleFunc("GET /readyz", healthHandler.Ready)
-	// The public status page (ADR-0013): open, read-only, cached.
-	mux.HandleFunc("GET /api/v1/status", statusHandler.Get)
+	// The public status page (ADR-0013): open, read-only, cached, limited
+	// per client IP (ADR-0015).
+	mux.HandleFunc("GET /api/v1/status", limits.Open(statusHandler.Get))
 
 	// Every API route states the role it needs (ADR-0006).
 	route := func(pattern string, role domain.Role, handler http.HandlerFunc) {

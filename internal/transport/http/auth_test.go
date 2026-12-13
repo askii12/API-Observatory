@@ -23,6 +23,7 @@ type fakeKeyRepo struct {
 	createErr error
 	deleteErr error
 	deleted   []string
+	lookups   int // Authenticate calls
 }
 
 func (f *fakeKeyRepo) Create(_ context.Context, key *domain.APIKey, keyHash string) error {
@@ -48,6 +49,7 @@ func (f *fakeKeyRepo) Delete(_ context.Context, id string) error {
 }
 
 func (f *fakeKeyRepo) Authenticate(_ context.Context, keyHash string) (*domain.APIKey, error) {
+	f.lookups++
 	if f.authErr != nil {
 		return nil, f.authErr
 	}
@@ -95,7 +97,7 @@ func TestRequire(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false
-			handler := NewAuthenticator(repo).Require(tt.required, func(w http.ResponseWriter, _ *http.Request) {
+			handler := NewAuthenticator(repo, nil).Require(tt.required, func(w http.ResponseWriter, _ *http.Request) {
 				called = true
 				w.WriteHeader(http.StatusOK)
 			})
@@ -123,7 +125,7 @@ func TestRequire(t *testing.T) {
 func TestRequireLookupFailureIs500(t *testing.T) {
 	repo := &fakeKeyRepo{authErr: errors.New("connection refused")}
 	key, _, _ := auth.NewKey()
-	handler := NewAuthenticator(repo).Require(domain.RoleViewer, func(http.ResponseWriter, *http.Request) {
+	handler := NewAuthenticator(repo, nil).Require(domain.RoleViewer, func(http.ResponseWriter, *http.Request) {
 		t.Error("handler called")
 	})
 
@@ -144,7 +146,7 @@ func TestRequestLogCarriesKeyIDNotSecret(t *testing.T) {
 
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	handler := RequestLogger(logger, NewAuthenticator(repo).Require(domain.RoleViewer, func(w http.ResponseWriter, _ *http.Request) {
+	handler := RequestLogger(logger, NewAuthenticator(repo, nil).Require(domain.RoleViewer, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 

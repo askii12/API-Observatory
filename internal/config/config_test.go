@@ -2,12 +2,14 @@ package config
 
 import (
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/askii12/api-observatory/internal/notify"
 	"github.com/askii12/api-observatory/internal/retention"
+	httptransport "github.com/askii12/api-observatory/internal/transport/http"
 	"github.com/askii12/api-observatory/internal/worker"
 )
 
@@ -41,9 +43,14 @@ func TestLoadAPIDefaults(t *testing.T) {
 		MetricsAddr: ":9101",
 		AISummaries: AISummaries{Model: "claude-opus-5-5"},
 		Notify:      defaultNotify,
+		RateLimit: &httptransport.RateLimitConfig{
+			Key:  httptransport.Rate{PerSecond: 20, Burst: 100},
+			IP:   httptransport.Rate{PerSecond: 5, Burst: 30},
+			Auth: httptransport.Rate{PerSecond: 10.0 / 60, Burst: 10},
+		},
 	}
 
-	if cfg != want {
+	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("LoadAPI() = %+v, want %+v", cfg, want)
 	}
 }
@@ -457,5 +464,39 @@ func TestLoadNotifyRejectsInvalidValues(t *testing.T) {
 	// Without SMTP_HOST, email is off and SMTP_FROM is not required.
 	if _, err := LoadWorker(env(map[string]string{"DATABASE_URL": testDSN, "SMTP_USERNAME": "x"}), "host"); err != nil {
 		t.Errorf("no SMTP_HOST: %v", err)
+	}
+}
+
+func TestLoadRateLimit(t *testing.T) {
+	cfg, err := LoadAPI(env(map[string]string{
+		"DATABASE_URL":               testDSN,
+		"RATE_LIMIT_KEY_RPS":         "0.5",
+		"RATE_LIMIT_KEY_BURST":       "3",
+		"RATE_LIMIT_AUTH_PER_MINUTE": "30",
+		"TRUSTED_PROXIES":            "172.30.0.10, 10.0.0.0/8",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.RateLimit; got.Key != (httptransport.Rate{PerSecond: 0.5, Burst: 3}) ||
+		got.Auth.PerSecond != 0.5 || len(got.TrustedProxies) != 2 {
+		t.Errorf("RateLimit = %+v", got)
+	}
+
+	cfg, err = LoadAPI(env(map[string]string{"DATABASE_URL": testDSN, "RATE_LIMIT_ENABLED": "false"}))
+	if err != nil || cfg.RateLimit != nil {
+		t.Errorf("disabled: %+v, %v", cfg.RateLimit, err)
+	}
+
+	_, err = LoadAPI(env(map[string]string{
+		"DATABASE_URL":        testDSN,
+		"RATE_LIMIT_IP_RPS":   "0",
+		"RATE_LIMIT_IP_BURST": "-1",
+		"TRUSTED_PROXIES":     "nginx",
+	}))
+	for _, key := range []string{"RATE_LIMIT_IP_RPS", "RATE_LIMIT_IP_BURST", "TRUSTED_PROXIES"} {
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("error does not mention %s: %v", key, err)
+		}
 	}
 }

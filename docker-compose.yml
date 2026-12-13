@@ -34,6 +34,10 @@ services:
       LOG_FORMAT: json
       # Empty (tracing off) unless set in the shell; see the jaeger service.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      # Only the dashboard's nginx may set the client address in
+      # X-Forwarded-For (ADR-0015). Not the whole network: requests to the
+      # published port 8080 from the host arrive through its gateway.
+      TRUSTED_PROXIES: 172.30.0.10
     ports:
       - "8080:8080"
     # Metrics (/metrics, /healthz) on the Compose network only.
@@ -84,6 +88,10 @@ services:
     image: api-observatory-web
     container_name: api-observatory-web
     restart: unless-stopped
+    networks:
+      default:
+        # Fixed, so the api service can trust it as a proxy (ADR-0015).
+        ipv4_address: 172.30.0.10
     ports:
       - "8081:8081"
     depends_on:
@@ -118,6 +126,14 @@ services:
       - "4318"
     ports:
       - "16686:16686"
+
+# A fixed subnet, so the dashboard has a known address. Change both if it
+# clashes with a network on the host.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 volumes:
   observatory-postgres-data:

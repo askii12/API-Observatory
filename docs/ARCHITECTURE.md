@@ -68,7 +68,7 @@ flowchart LR
 - `api_keys`: API keys with their role (`admin` or `viewer`), stored as SHA-256 hashes; the key itself is shown once, when created (ADR-0006).
 
 ### Redis (deferred)
-Do not add Redis until a concrete need exists, such as distributed scheduling, queue buffering, or shared rate limiting. PostgreSQL-backed scheduling is sufficient for the first single-instance milestone.
+Do not add Redis until a concrete need exists, such as distributed scheduling, queue buffering, or shared rate limiting. Rate limits are per process for now (ADR-0015). PostgreSQL-backed scheduling is sufficient for the first single-instance milestone.
 
 ### Prometheus
 Scrapes metrics about the platform itself (request counts, request duration, probe outcomes, worker activity). Historical per-monitor results remain in PostgreSQL initially.
@@ -139,7 +139,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 
 OpenTelemetry tracing, exported over OTLP/HTTP. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; then the processes install a global tracer provider (`internal/tracing`), and otherwise OpenTelemetry's no-op provider makes instrumentation nearly free.
 
-- API: one server span per request (`Trace` middleware), named after the route pattern (`GET /api/v1/monitors/{id}`), with method, path, `http.route` and status code. Only `5xx` marks a span as failed. A W3C `traceparent` header from the caller is continued.
+- API: one server span per request (`Trace` middleware), named after the route pattern (`GET /api/v1/monitors/{id}`), with method, path, `http.route` and status code. A `429` adds `rate_limit.scope`. Only `5xx` marks a span as failed. A W3C `traceparent` header from the caller is continued.
 - AI summaries: a `summarise incident` child span around the Claude API call, with the incident ID, the model, token counts and stop reason; never the prompt or the summary.
 - Worker: one trace per processed monitor (`process monitor`, a new root even though monitors are claimed in batches), with `monitor.id`, `worker.id` and `worker.location`. Child spans: `probe` (`probe.status`, latency, response status code) and the queries saving the result and settling the lease. A failed probe (endpoint down) is a result, not a span error; a lost lease is not an error either. The probe request carries no trace headers: monitored endpoints are third-party, and the probe must send exactly the request the monitor describes. The monitor URL is never recorded, since its query string may hold credentials.
   When a result opens or resolves an incident, `process monitor` also carries `incident.transition`, `incident.id` and `incident.notifications`.
@@ -161,6 +161,7 @@ API (`:9101`): `/metrics` and `/healthz` (liveness, same as the public `/healthz
 | `observatory_http_requests_total{method,route,code}` | counter | Requests by method, matched route and status code |
 | `observatory_http_request_duration_seconds{method,route}` | histogram | Request duration |
 | `observatory_http_requests_in_flight` | gauge | Requests being served |
+| `observatory_http_rate_limited_total` | counter | Requests refused with `429`, by `scope`: `key`, `ip` or `auth` (ADR-0015) |
 | `observatory_api_incident_summaries_total{result}` | counter | AI incident summaries (ADR-0012): `completed`, `refused` or `error`; only with `AI_SUMMARIES_ENABLED` |
 | `observatory_api_incident_summary_tokens_total{type}` | counter | Claude API tokens they used: `input` or `output` |
 
@@ -246,7 +247,7 @@ Worker (`cmd/worker`):
 - Sanitize error messages and never log authorization headers or secrets.
 - Webhook delivery uses the same protections as probes (`probe.SafeHTTP`: public addresses only, the validated IP is dialed, no redirects, no proxy) and a 10 s timeout. Requests carry the monitor's ID and name, never its URL. The channel secret is write-only in the API and only signs requests (HMAC-SHA256); delivery errors are stored and logged without the channel URL.
 - Slack delivery goes through the same SSRF-protected client and timeout; the URL must be `https://hooks.slack.com/services/...`, and because it holds a token it is treated like a webhook URL. Slack messages and emails carry what webhooks carry (monitor name, incident kind, times, failure count, last error), never the monitor URL or AI summaries; every value is escaped for Slack's mrkdwn, and email headers are single lines, so a monitor name or an error cannot add markup, mentions or headers. Email goes only to the one SMTP server from the environment, with STARTTLS by default; its password is never logged, and SMTP 5xx replies are not retried.- Every `/api/v1` request is authenticated with an API key (`Authorization: Bearer`) and each route states the role it needs, `admin` or `viewer` (ADR-0006). Health checks, the public status page and the metrics server stay open; keep the metrics port off public networks. The status page returns only the public names, states and daily availability of monitors marked `public`, and the start and end of their `down` incidents: no IDs, URLs, error messages, locations or summaries; its cache bounds the load anonymous clients can cause. Request logs and spans carry the key ID, never the key.
-- Apply rate limits before public deployment.
+- Rate limits (ADR-0015): token buckets in each API process, per API key for authenticated requests (20/s, burst 100), per client address for the open status page (5/s, burst 30) and for failed authentication (10 a minute). Past the failure limit a client gets `429` before any key lookup, so guessing keys costs no database queries. `X-Forwarded-For` is believed only from `TRUSTED_PROXIES`; IPv6 clients count by /64. Limits are per process: N API instances allow N times as much. Health checks and the metrics server are not limited.
 
 ## 8. Deployment topology
 

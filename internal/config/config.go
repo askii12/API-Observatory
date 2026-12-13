@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"github.com/askii12/api-observatory/internal/domain"
 	"github.com/askii12/api-observatory/internal/notify"
 	"github.com/askii12/api-observatory/internal/retention"
+	httptransport "github.com/askii12/api-observatory/internal/transport/http"
 	"github.com/askii12/api-observatory/internal/worker"
 )
 
@@ -59,6 +61,9 @@ type API struct {
 
 	// Notify configures Slack and email channels, for test events (ADR-0014).
 	Notify Notify
+
+	// RateLimit is nil when RATE_LIMIT_ENABLED=false (ADR-0015).
+	RateLimit *httptransport.RateLimitConfig
 }
 
 // AISummaries configures AI incident summaries (ADR-0012). Off by default:
@@ -136,7 +141,8 @@ func LoadAPI(getenv func(string) string) (API, error) {
 			Enabled: l.bool("AI_SUMMARIES_ENABLED", false),
 			Model:   l.string("AI_SUMMARY_MODEL", "claude-opus-5-5"),
 		},
-		Notify: l.notify(),
+		Notify:    l.notify(),
+		RateLimit: l.rateLimit(),
 	}
 
 	if err := l.err(); err != nil {
@@ -378,4 +384,47 @@ func (l *loader) notify() Notify {
 		}
 	}
 	return cfg
+}
+
+// rateLimit reads RATE_LIMIT_* and TRUSTED_PROXIES (ADR-0015); nil when
+// RATE_LIMIT_ENABLED=false.
+func (l *loader) rateLimit() *httptransport.RateLimitConfig {
+	proxies, err := httptransport.ParseTrustedProxies(l.getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		l.fail("TRUSTED_PROXIES", "must be comma-separated addresses or CIDR ranges: %v", err)
+	}
+	cfg := &httptransport.RateLimitConfig{
+		Key: httptransport.Rate{
+			PerSecond: l.positiveFloat("RATE_LIMIT_KEY_RPS", 20),
+			Burst:     l.positiveInt("RATE_LIMIT_KEY_BURST", 100),
+		},
+		IP: httptransport.Rate{
+			PerSecond: l.positiveFloat("RATE_LIMIT_IP_RPS", 5),
+			Burst:     l.positiveInt("RATE_LIMIT_IP_BURST", 30),
+		},
+		Auth: httptransport.Rate{
+			PerSecond: l.positiveFloat("RATE_LIMIT_AUTH_PER_MINUTE", 10) / 60,
+			Burst:     l.positiveInt("RATE_LIMIT_AUTH_BURST", 10),
+		},
+		TrustedProxies: proxies,
+	}
+	if !l.bool("RATE_LIMIT_ENABLED", true) {
+		return nil
+	}
+	return cfg
+}
+
+func (l *loader) positiveFloat(key string, fallback float64) float64 {
+	value := l.getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || parsed <= 0 || math.IsInf(parsed, 0) || math.IsNaN(parsed) {
+		l.fail(key, "must be a positive number such as 20 or 0.5, got %q", value)
+		return fallback
+	}
+
+	return parsed
 }

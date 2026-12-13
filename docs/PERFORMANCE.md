@@ -51,6 +51,7 @@ Not done yet; each needs its own measurement:
 $env:DATABASE_URL = "postgres://observatory:observatory_dev@localhost:5432/observatory_test?sslmode=disable"
 $env:HTTP_ADDR = "127.0.0.1:18080"; $env:METRICS_ADDR = "127.0.0.1:19101"
 $env:PPROF_ENABLED = "true"; $env:LOG_LEVEL = "warn"
+$env:RATE_LIMIT_ENABLED = "false"  # one key at 1000 req/s is far over the per-key limit (ADR-0015)
 go run ./cmd/api
 ```
 
