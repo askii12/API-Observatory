@@ -168,3 +168,7 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 4
 .burn-alerts li { padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid var(--border); border-left: 4px solid var(--warn); background: var(--surface); }
 .burn-alerts li.bad { border-left-color: var(--bad); }
 .anomaly { margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid var(--border); border-left: 4px solid var(--warn); background: var(--surface); }
+tr.has-summary td { border-bottom: none; }
+.summary-row td { padding-top: 0; }
+.summary { margin: 0 0 0.4rem; max-width: 70ch; }
+button.small { font-size: 0.8rem; padding: 0.15rem 0.5rem; }

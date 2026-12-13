@@ -48,6 +48,10 @@ export interface Incident {
   resolved_at: string | null;
   failure_count: number;
   last_error: string | null;
+  // AI summary written on request (ADR-0012); plain text.
+  summary: string | null;
+  summary_model: string | null;
+  summary_created_at: string | null;
 }
 
 export interface Page<T> {

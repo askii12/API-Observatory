@@ -128,6 +128,11 @@ export class ApiClient {
     return this.request<void>("DELETE", `/api/v1/notification-channels/${encodeURIComponent(id)}`);
   }
 
+  // Writes the incident's AI summary (ADR-0012): billed, admin only.
+  summarizeIncident(id: string) {
+    return this.request<Incident>("POST", `/api/v1/incidents/${encodeURIComponent(id)}/summary`);
+  }
+
   testChannel(id: string) {
     return this.request<ChannelTestResult>("POST", `/api/v1/notification-channels/${encodeURIComponent(id)}/test`);
   }

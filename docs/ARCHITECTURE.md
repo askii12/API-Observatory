@@ -31,6 +31,7 @@ flowchart LR
 - HTTP routing, middleware, validation, and response mapping.
 - Monitor CRUD use cases.
 - Incident queries and notification channel CRUD; sends test events to channels on request.
+- AI incident summaries on request (ADR-0012): `internal/summary` sends aggregates of an incident's checks, never the monitor URL, to the Claude API and stores the plain-text answer on the incident. Off unless `AI_SUMMARIES_ENABLED`.
 - Query monitor and result data, analytics and availability SLOs.
 - Health/readiness endpoints.
 - Prometheus metrics endpoint.
@@ -56,7 +57,7 @@ flowchart LR
 - `monitor_locations`: per monitor and location, the schedule and lease, the `down` rule's counters and whether that location is down (ADR-0011).
 - `worker_locations`: each location and when one of its workers last polled; active while seen in the last 2 minutes.
 - `probe_results`: immutable record of each execution, with the `location` it ran from. Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
-- `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures in a majority of active locations, ADR-0004, ADR-0011), an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) or a latency anomaly (`latency_anomaly`, ADR-0010); at most one open per monitor and kind.
+- `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures in a majority of active locations, ADR-0004, ADR-0011), an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) or a latency anomaly (`latency_anomaly`, ADR-0010); at most one open per monitor and kind. An admin may add an AI summary (`summary`, `summary_model`, `summary_created_at`, ADR-0012).
 - `latency_baselines`: each monitor's usual latency (median and MAD of the past week's successful checks), recomputed hourly by the rule loop (ADR-0010).
 - `notification_channels`: webhook targets; every enabled channel receives every incident (ADR-0004). The signing secret is stored but never returned by the API.
 - `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker. Sent and failed rows are deleted after `RETENTION_NOTIFICATIONS` (30 days); incidents are kept.
@@ -134,6 +135,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 OpenTelemetry tracing, exported over OTLP/HTTP. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; then the processes install a global tracer provider (`internal/tracing`), and otherwise OpenTelemetry's no-op provider makes instrumentation nearly free.
 
 - API: one server span per request (`Trace` middleware), named after the route pattern (`GET /api/v1/monitors/{id}`), with method, path, `http.route` and status code. Only `5xx` marks a span as failed. A W3C `traceparent` header from the caller is continued.
+- AI summaries: a `summarise incident` child span around the Claude API call, with the incident ID, the model, token counts and stop reason; never the prompt or the summary.
 - Worker: one trace per processed monitor (`process monitor`, a new root even though monitors are claimed in batches), with `monitor.id`, `worker.id` and `worker.location`. Child spans: `probe` (`probe.status`, latency, response status code) and the queries saving the result and settling the lease. A failed probe (endpoint down) is a result, not a span error; a lost lease is not an error either. The probe request carries no trace headers: monitored endpoints are third-party, and the probe must send exactly the request the monitor describes. The monitor URL is never recorded, since its query string may hold credentials.
   When a result opens or resolves an incident, `process monitor` also carries `incident.transition`, `incident.id` and `incident.notifications`.
 - Rule loop: one trace per round (`evaluate rules`, a new root) with `rules.burn_candidates`, `rules.anomaly_candidates` and `rules.changes`, and the queries under it.
@@ -154,6 +156,8 @@ API (`:9101`): `/metrics` and `/healthz` (liveness, same as the public `/healthz
 | `observatory_http_requests_total{method,route,code}` | counter | Requests by method, matched route and status code |
 | `observatory_http_request_duration_seconds{method,route}` | histogram | Request duration |
 | `observatory_http_requests_in_flight` | gauge | Requests being served |
+| `observatory_api_incident_summaries_total{result}` | counter | AI incident summaries (ADR-0012): `completed`, `refused` or `error`; only with `AI_SUMMARIES_ENABLED` |
+| `observatory_api_incident_summary_tokens_total{type}` | counter | Claude API tokens they used: `input` or `output` |
 
 `route` is the ServeMux pattern (`GET /api/v1/monitors/{id}`), never the raw path. Paths that match no route are labelled `unmatched` and unknown methods `other`, so clients cannot create new time series.
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -48,7 +49,7 @@ func (r *IncidentRepository) List(
 
 	args = append(args, filter.Limit, filter.Offset)
 	query := fmt.Sprintf(`
-		SELECT id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error
+		SELECT `+incidentColumns+`
 		FROM incidents
 		%s
 		ORDER BY opened_at DESC, id DESC
@@ -67,26 +68,8 @@ func (r *IncidentRepository) List(
 	incidents := make([]domain.Incident, 0)
 	for rows.Next() {
 		var incident domain.Incident
-		var resolvedAt sql.NullTime
-		var lastError sql.NullString
-
-		if err := rows.Scan(
-			&incident.ID,
-			&incident.MonitorID,
-			&incident.Kind,
-			&incident.OpenedAt,
-			&resolvedAt,
-			&incident.FailureCount,
-			&lastError,
-		); err != nil {
+		if err := scanIncident(rows, &incident); err != nil {
 			return nil, fmt.Errorf("scan incident: %w", err)
-		}
-
-		if resolvedAt.Valid {
-			incident.ResolvedAt = &resolvedAt.Time
-		}
-		if lastError.Valid {
-			incident.LastError = &lastError.String
 		}
 		incidents = append(incidents, incident)
 	}
@@ -95,4 +78,49 @@ func (r *IncidentRepository) List(
 	}
 
 	return incidents, nil
+}
+
+// incidentColumns lists the columns scanIncident reads, in its order.
+const incidentColumns = `id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error,
+		summary, summary_model, summary_created_at`
+
+func scanIncident(row rowScanner, incident *domain.Incident) error {
+	var (
+		resolvedAt, summaryAt         sql.NullTime
+		lastError, summary, summaryBy sql.NullString
+	)
+	if err := row.Scan(
+		&incident.ID,
+		&incident.MonitorID,
+		&incident.Kind,
+		&incident.OpenedAt,
+		&resolvedAt,
+		&incident.FailureCount,
+		&lastError,
+		&summary,
+		&summaryBy,
+		&summaryAt,
+	); err != nil {
+		return err
+	}
+	incident.ResolvedAt = nullTime(resolvedAt)
+	incident.LastError = nullString(lastError)
+	incident.Summary = nullString(summary)
+	incident.SummaryModel = nullString(summaryBy)
+	incident.SummaryCreatedAt = nullTime(summaryAt)
+	return nil
+}
+
+func nullTime(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+
+func nullString(s sql.NullString) *string {
+	if !s.Valid {
+		return nil
+	}
+	return &s.String
 }

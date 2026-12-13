@@ -196,6 +196,57 @@ describe("App", () => {
     expect(screen.queryByText("Down", { selector: ".badge" })).not.toBeInTheDocument();
   });
 
+  it("lets an admin write an AI summary of an incident and shows it", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const user = userEvent.setup();
+    const incident = {
+      id: "i7", monitor_id: "m1", kind: "down", opened_at: "2026-12-10T10:00:00Z", resolved_at: "2026-12-10T10:12:00Z",
+      failure_count: 3, last_error: "connection refused", summary: null as string | null, summary_model: null as string | null,
+      summary_created_at: null as string | null,
+    };
+    const fetchFn = fakeFetch({
+      "/api/v1/api-keys": { data: [] },
+      "/api/v1/monitors/m1": monitor("m1", "alpha"),
+      "/api/v1/monitors/m1/results": { data: [result("m1", "success")], limit: 20, offset: 0 },
+      "/api/v1/monitors/m1/incidents": () => ({ status: 200, body: { data: [incident], limit: 10, offset: 0 } }),
+      "/api/v1/incidents/i7/summary": () => {
+        Object.assign(incident, { summary: "eu-west refused connections for 12 minutes.", summary_model: "claude-opus-5-5", summary_created_at: new Date().toISOString() });
+        return { status: 200, body: incident };
+      },
+    });
+    renderApp(<App />, fetchFn, "/monitors/m1");
+
+    await user.click(await screen.findByRole("button", { name: "Summarise" }));
+    expect(await screen.findByText(/eu-west refused connections for 12 minutes\./)).toBeInTheDocument();
+    expect(screen.getByText(/AI summary, claude-opus-5-5/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Summarise again" })).toBeInTheDocument();
+    const post = fetchFn.calls.find((c) => c.url.pathname === "/api/v1/incidents/i7/summary");
+    expect(post?.init?.method).toBe("POST");
+  });
+
+  it("shows a summary error, such as summaries not being configured", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const user = userEvent.setup();
+    renderApp(
+      <App />,
+      fakeFetch({
+        "/api/v1/api-keys": { data: [] },
+        "/api/v1/monitors/m1": monitor("m1", "alpha"),
+        "/api/v1/monitors/m1/results": { data: [], limit: 20, offset: 0 },
+        "/api/v1/monitors/m1/incidents": {
+          data: [{ id: "i8", monitor_id: "m1", kind: "down", opened_at: "2026-12-10T10:00:00Z", resolved_at: null, failure_count: 3, last_error: null, summary: null, summary_model: null, summary_created_at: null }],
+          limit: 10,
+          offset: 0,
+        },
+        "/api/v1/incidents/i8/summary": () => ({ status: 503, body: { error: "AI summaries are not configured" } }),
+      }),
+      "/monitors/m1",
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Summarise" }));
+    expect(await screen.findByText(/AI summaries are not configured/)).toBeInTheDocument();
+  });
+
   it("reports an unknown monitor", async () => {
     sessionStorage.setItem("observatory.apiKey", VALID_KEY);
     renderApp(<App />, fakeFetch({}), "/monitors/missing");

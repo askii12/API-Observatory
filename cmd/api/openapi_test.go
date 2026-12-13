@@ -99,7 +99,7 @@ func routerPatterns(t *testing.T) map[string]string {
 // ServeMux.Handler matches without calling the handler, so no database is
 // needed.
 func TestOpenAPIOperationsAreRouted(t *testing.T) {
-	mux, ok := newRouter(nil).(*http.ServeMux)
+	mux, ok := newRouter(nil, nil).(*http.ServeMux)
 	if !ok {
 		t.Fatal("newRouter does not return a *http.ServeMux")
 	}

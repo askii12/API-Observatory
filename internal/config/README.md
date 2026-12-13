@@ -30,6 +30,8 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | Time in-flight requests may run after SIGINT/SIGTERM |
 | `METRICS_ADDR` | `:9101` | Listen address of the metrics server (`/metrics`, `/healthz`), separate from the public API |
 | `PPROF_ENABLED` | `false` | Serve `net/http/pprof` under `/debug/pprof/` on the metrics server; see `docs/ARCHITECTURE.md`, "Profiling" |
+| `AI_SUMMARIES_ENABLED` | `false` | Allow `POST /api/v1/incidents/{id}/summary` (ADR-0012). When on, incident aggregates (never monitor URLs) are sent to the Claude API, billed per call; credentials come from `ANTHROPIC_API_KEY`. Off: the endpoint answers 503 |
+| `AI_SUMMARY_MODEL` | `claude-opus-5-5` | Claude model that writes summaries |
 
 ## Worker (`cmd/worker`)
 

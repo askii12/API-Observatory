@@ -21,6 +21,7 @@ import (
 	"github.com/askii12/api-observatory/internal/notify"
 	"github.com/askii12/api-observatory/internal/probe"
 	"github.com/askii12/api-observatory/internal/storage/postgres"
+	"github.com/askii12/api-observatory/internal/summary"
 	"github.com/askii12/api-observatory/internal/tracing"
 	httptransport "github.com/askii12/api-observatory/internal/transport/http"
 	"github.com/askii12/api-observatory/migrations"
@@ -121,13 +122,19 @@ func run() error {
 	registry := metrics.NewRegistry()
 	httpMetrics := httptransport.NewMetrics(registry)
 
+	// Nil unless enabled: the endpoint then answers 503 (ADR-0012).
+	var summarizer domain.IncidentSummarizer
+	if cfg.AISummaries.Enabled {
+		summarizer = summary.NewClaude(cfg.AISummaries.Model, registry)
+	}
+
 	// Trace is outermost, so request logs carry the trace ID; Instrument
 	// wraps the router directly to see the matched route.
 	handler := httptransport.Trace(
 		otel.GetTracerProvider(),
 		httptransport.RequestLogger(
 			logger,
-			httptransport.Instrument(httpMetrics, newRouter(db)),
+			httptransport.Instrument(httpMetrics, newRouter(db, summarizer)),
 		),
 	)
 
@@ -154,6 +161,7 @@ func run() error {
 		"metrics_addr", cfg.MetricsAddr,
 		"tracing", cfg.Tracing.Enabled,
 		"pprof", cfg.PprofEnabled,
+		"ai_summaries", cfg.AISummaries.Enabled,
 		"log_level", cfg.Log.Level.String(),
 	)
 
@@ -165,7 +173,7 @@ func run() error {
 	return nil
 }
 
-func newRouter(db *sql.DB) http.Handler {
+func newRouter(db *sql.DB, summarizer domain.IncidentSummarizer) http.Handler {
 	// Initialize repositories.
 	monitorRepo := postgres.NewMonitorRepository(db)
 	probeResultRepo := postgres.NewProbeResultRepository(db)
@@ -188,6 +196,7 @@ func newRouter(db *sql.DB) http.Handler {
 	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo)
 	sloHandler := httptransport.NewSLOHandler(monitorRepo, sloRepo)
 	locationHandler := httptransport.NewLocationHandler(monitorRepo)
+	summaryHandler := httptransport.NewSummaryHandler(incidentRepo, summarizer)
 	channelHandler := httptransport.NewNotificationChannelHandler(
 		channelRepo,
 		notify.NewChannelTester(
@@ -224,6 +233,7 @@ func newRouter(db *sql.DB) http.Handler {
 	route("GET /api/v1/monitors/{id}/locations", viewer, locationHandler.List)
 	route("GET /api/v1/monitors/{id}/incidents", viewer, incidentHandler.ListByMonitor)
 	route("GET /api/v1/incidents", viewer, incidentHandler.List)
+	route("POST /api/v1/incidents/{id}/summary", admin, summaryHandler.Create)
 
 	route("GET /api/v1/notification-channels", admin, channelHandler.List)
 	route("POST /api/v1/notification-channels", admin, channelHandler.Create)

@@ -47,6 +47,11 @@ type Incident struct {
 	// LastError is the error of the latest failed probe while a down
 	// incident was open, or the burn rate that opened a burn-rate incident.
 	LastError *string `json:"last_error"`
+	// Summary is the AI summary an admin asked for (ADR-0012), written by
+	// SummaryModel at SummaryCreatedAt; all three are nil until then.
+	Summary          *string    `json:"summary"`
+	SummaryModel     *string    `json:"summary_model"`
+	SummaryCreatedAt *time.Time `json:"summary_created_at"`
 }
 
 // AlertRule is a monitor's alerting configuration.

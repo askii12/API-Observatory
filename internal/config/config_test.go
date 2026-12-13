@@ -38,6 +38,7 @@ func TestLoadAPIDefaults(t *testing.T) {
 			ShutdownTimeout:   15 * time.Second,
 		},
 		MetricsAddr: ":9101",
+		AISummaries: AISummaries{Model: "claude-opus-5-5"},
 	}
 
 	if cfg != want {

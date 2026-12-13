@@ -51,6 +51,16 @@ type API struct {
 	PprofEnabled bool
 
 	Tracing Tracing
+
+	AISummaries AISummaries
+}
+
+// AISummaries configures AI incident summaries (ADR-0012). Off by default:
+// when on, incident data is sent to the Claude API. Credentials come from
+// ANTHROPIC_API_KEY, read by the SDK.
+type AISummaries struct {
+	Enabled bool
+	Model   string
 }
 
 // HTTPServer holds the HTTP listener address and server timeouts.
@@ -105,6 +115,10 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		MetricsAddr:  l.address("METRICS_ADDR", ":9101"),
 		PprofEnabled: l.bool("PPROF_ENABLED", false),
 		Tracing:      l.tracing(),
+		AISummaries: AISummaries{
+			Enabled: l.bool("AI_SUMMARIES_ENABLED", false),
+			Model:   l.string("AI_SUMMARY_MODEL", "claude-opus-5-5"),
+		},
 	}
 
 	if err := l.err(); err != nil {

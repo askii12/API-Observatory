@@ -359,6 +359,80 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/incidents/{id}/summary:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Incident ID.
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Incidents]
+      summary: Write an AI summary of the incident
+      description: |
+        Writes a short summary of the incident with the Claude API and stores it
+        on the incident, replacing any earlier one (ADR-0012). Sends the monitor's
+        name and settings, the incident, and aggregates of its checks from 30
+        minutes before it opened until it resolved; never the monitor URL. Each
+        call is billed by the Claude API, so it needs an admin key. Off unless the
+        API runs with `AI_SUMMARIES_ENABLED=true`. May take several seconds.
+      operationId: summarizeIncident
+      x-required-role: admin
+      responses:
+        "200":
+          description: The incident with its new summary.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+        "400":
+          description: "`invalid incident ID`."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`incident not found`."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "502":
+          description: "`summary refused` when the model declined, or `summary failed` when the Claude API call failed. Nothing is stored."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`AI summaries are not configured`."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /api/v1/notification-channels:
     get:
       tags: [Notifications]
@@ -1376,7 +1450,7 @@ components:
       description: |
         A period during which a monitor broke one of its rules. A monitor has
         at most one open incident of each kind.
-      required: [id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error]
+      required: [id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error, summary, summary_model, summary_created_at]
       properties:
         id:
           type: string
@@ -1400,6 +1474,17 @@ components:
         last_error:
           type: [string, "null"]
           description: "For down, the error of the latest failed probe while the incident was open, prefixed with the failing locations when there are several (`down in eu-west, us-east (2 of 3): ...`); otherwise what opened it (burn rates, or recent against usual latency)."
+        summary:
+          type: [string, "null"]
+          description: AI summary written on request (ADR-0012); plain text, never HTML. Null until written.
+        summary_model:
+          type: [string, "null"]
+          description: The model that wrote the summary.
+          example: claude-opus-5-5
+        summary_created_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the summary was written.
 
     LocationState:
       type: object

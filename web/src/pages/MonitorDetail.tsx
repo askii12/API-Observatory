@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, RANGES, type AnalyticsRange } from "../api/client";
 import { monitorInput } from "../api/types";
@@ -73,6 +73,13 @@ export function MonitorDetail() {
       setBusy(false);
     }
   };
+
+  // Each summary is a billed Claude API call (ADR-0012).
+  const summarize = (incidentId: string) =>
+    act(async () => {
+      await client!.summarizeIncident(incidentId);
+      overview.reload();
+    });
 
   const toggleEnabled = () =>
     act(async () => {
@@ -228,13 +235,34 @@ export function MonitorDetail() {
           </thead>
           <tbody>
             {incidents.map((incident) => (
-              <tr key={incident.id}>
-                <td>{formatIncidentKind(incident.kind)}</td>
-                <td>{formatDateTime(incident.opened_at)}</td>
-                <td>{formatDuration(incident.opened_at, incident.resolved_at)}</td>
-                <td>{incident.resolved_at ? "Resolved" : <strong>Open</strong>}</td>
-                <td className="error-text">{incident.last_error ?? "–"}</td>
-              </tr>
+              <Fragment key={incident.id}>
+                <tr className={incident.summary || role === "admin" ? "has-summary" : undefined}>
+                  <td>{formatIncidentKind(incident.kind)}</td>
+                  <td>{formatDateTime(incident.opened_at)}</td>
+                  <td>{formatDuration(incident.opened_at, incident.resolved_at)}</td>
+                  <td>{incident.resolved_at ? "Resolved" : <strong>Open</strong>}</td>
+                  <td className="error-text">{incident.last_error ?? "–"}</td>
+                </tr>
+                {(incident.summary || role === "admin") && (
+                  <tr className="summary-row">
+                    <td colSpan={5}>
+                      {incident.summary && (
+                        <p className="summary">
+                          {incident.summary}{" "}
+                          <span className="muted">
+                            AI summary, {incident.summary_model}, {formatRelative(incident.summary_created_at!)}
+                          </span>
+                        </p>
+                      )}
+                      {role === "admin" && (
+                        <button type="button" className="small" disabled={busy} onClick={() => void summarize(incident.id)}>
+                          {incident.summary ? "Summarise again" : "Summarise"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>
