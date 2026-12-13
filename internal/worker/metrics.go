@@ -23,9 +23,10 @@ type Metrics struct {
 	ruleDuration      prometheus.Histogram
 	baselineRefreshes *prometheus.CounterVec
 	baselineDuration  prometheus.Histogram
+	info              *prometheus.GaugeVec
 }
 
-// Results for observatory_worker_burn_rate_runs_total.
+// Results for observatory_worker_rule_runs_total.
 const (
 	ruleRunCompleted = "completed"
 	ruleRunSkipped   = "skipped"
@@ -45,6 +46,12 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	const subsystem = "worker"
 
 	m := &Metrics{
+		info: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "info",
+			Help:      "Always 1; its label is the location this worker checks from (ADR-0011).",
+		}, []string{"location"}),
 		claimed: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
 			Subsystem: subsystem,
@@ -151,6 +158,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	if registerer != nil {
 		registerer.MustRegister(
 			m.claimed,
+			m.info,
 			m.claimErrors,
 			m.failures,
 			m.discarded,

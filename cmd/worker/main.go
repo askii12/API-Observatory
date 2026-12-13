@@ -75,7 +75,10 @@ func run() error {
 
 	logger.Info("database connected")
 
-	monitorRepo := postgres.NewMonitorRepository(db)
+	scheduler, err := postgres.NewMonitorScheduler(db, cfg.Worker.Location)
+	if err != nil {
+		return fmt.Errorf("create scheduler: %w", err)
+	}
 	resultRepo := postgres.NewProbeResultRepository(db)
 
 	registry := metrics.NewRegistry()
@@ -119,6 +122,7 @@ func run() error {
 	handler, err := worker.NewProbeHandler(
 		probeEngine,
 		resultRepo,
+		cfg.Worker.Location,
 		workerMetrics,
 	)
 	if err != nil {
@@ -127,7 +131,7 @@ func run() error {
 
 	monitorWorker, err := worker.New(
 		cfg.Worker,
-		monitorRepo,
+		scheduler,
 		handler,
 		logger,
 		workerMetrics,
@@ -160,6 +164,7 @@ func run() error {
 	logger.Info(
 		"worker started",
 		"worker_id", cfg.Worker.WorkerID,
+		"location", cfg.Worker.Location,
 		"poll_interval", cfg.Worker.PollInterval,
 		"concurrency", cfg.Worker.Concurrency,
 		"batch_size", cfg.Worker.BatchSize,

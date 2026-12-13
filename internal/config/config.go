@@ -131,6 +131,7 @@ func LoadWorker(
 		Log:         l.log(),
 		Worker: worker.Config{
 			WorkerID:        l.string("WORKER_ID", defaults.WorkerID),
+			Location:        l.string("WORKER_LOCATION", defaults.Location),
 			PollInterval:    l.duration("WORKER_POLL_INTERVAL", defaults.PollInterval),
 			BatchSize:       l.positiveInt("WORKER_BATCH_SIZE", defaults.BatchSize),
 			Concurrency:     l.positiveInt("WORKER_CONCURRENCY", defaults.Concurrency),

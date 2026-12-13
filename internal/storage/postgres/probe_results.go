@@ -38,9 +38,10 @@ func insertProbeResult(ctx context.Context, db execer, result domain.ProbeResult
 			status_code,
 			latency_ms,
 			error_message,
-			checked_at
+			checked_at,
+			location
 		)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 
 	_, err := db.ExecContext(
@@ -52,6 +53,7 @@ func insertProbeResult(ctx context.Context, db execer, result domain.ProbeResult
 		result.LatencyMs,
 		result.ErrorMessage,
 		result.CheckedAt,
+		resultLocation(result),
 	)
 	if isForeignKeyViolation(err) {
 		// monitor_id is the only foreign key: the monitor does not exist,
@@ -86,7 +88,8 @@ func (r *ProbeResultRepository) ListByMonitorID(
 			status_code,
 			latency_ms,
 			error_message,
-			checked_at
+			checked_at,
+			location
 		FROM probe_results
 		WHERE monitor_id = $1
 		ORDER BY checked_at DESC, id DESC
@@ -113,6 +116,7 @@ func (r *ProbeResultRepository) ListByMonitorID(
 			&result.LatencyMs,
 			&result.ErrorMessage,
 			&result.CheckedAt,
+			&result.Location,
 		); err != nil {
 			return nil, fmt.Errorf("scan probe result: %w", err)
 		}
@@ -128,3 +132,12 @@ func (r *ProbeResultRepository) ListByMonitorID(
 }
 
 var _ domain.ProbeResultRepository = (*ProbeResultRepository)(nil)
+
+// resultLocation is where a result was checked; results without one
+// belong to the default location (ADR-0011).
+func resultLocation(result domain.ProbeResult) string {
+	if result.Location == "" {
+		return domain.DefaultLocation
+	}
+	return result.Location
+}

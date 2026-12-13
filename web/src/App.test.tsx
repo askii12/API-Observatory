@@ -23,8 +23,8 @@ function monitor(id: string, name: string, enabled = true): Monitor {
   };
 }
 
-function result(monitorId: string, status: ProbeResult["status"]): ProbeResult {
-  return { id: `r-${monitorId}`, monitor_id: monitorId, status, status_code: 200, latency_ms: 120, checked_at: new Date().toISOString() };
+function result(monitorId: string, status: ProbeResult["status"], location = "default", id = `r-${monitorId}`): ProbeResult {
+  return { id, monitor_id: monitorId, status, status_code: 200, latency_ms: 120, checked_at: new Date().toISOString(), location };
 }
 
 const monitors = [monitor("m1", "alpha"), monitor("m2", "beta"), monitor("m3", "gamma", false), monitor("m4", "delta")];
@@ -162,6 +162,38 @@ describe("App", () => {
     expect(notice).toHaveTextContent("Latency anomaly");
     expect(notice).toHaveTextContent("usual 120 ms");
     expect(screen.getByText("Up", { selector: ".badge" })).toBeInTheDocument();
+  });
+
+  it("shows each location's state and the location of each check when there are several", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const now = new Date().toISOString();
+    renderApp(
+      <App />,
+      fakeFetch({
+        "/api/v1/monitors/m1": monitor("m1", "alpha"),
+        "/api/v1/monitors/m1/results": { data: [result("m1", "failure", "eu-west", "r1"), result("m1", "success", "us-east", "r2")], limit: 20, offset: 0 },
+        "/api/v1/monitors/m1/incidents": { data: [], limit: 10, offset: 0 },
+        "/api/v1/monitors/m1/locations": {
+          data: [
+            { location: "eu-west", down: true, last_check: { status: "failure", latency_ms: 5000, checked_at: now } },
+            { location: "us-east", down: false, last_check: { status: "success", latency_ms: 95, checked_at: now } },
+          ],
+        },
+      }),
+      "/monitors/m1",
+    );
+
+    const heading = await screen.findByRole("heading", { name: "Locations" });
+    const rows = heading.nextElementSibling!.querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("eu-west");
+    expect(rows[0]).toHaveTextContent("Down");
+    expect(rows[1]).toHaveTextContent("Up");
+    expect(rows[1]).toHaveTextContent("95 ms");
+    // The locations table and the recent checks both have the column.
+    expect(screen.getAllByRole("columnheader", { name: "Location" })).toHaveLength(2);
+    // Down in one of two locations is not a majority: the monitor is not Down.
+    expect(screen.queryByText("Down", { selector: ".badge" })).not.toBeInTheDocument();
   });
 
   it("reports an unknown monitor", async () => {

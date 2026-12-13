@@ -36,6 +36,7 @@ func (w *Worker) traceMonitor(ctx context.Context, monitor domain.Monitor) {
 		trace.WithAttributes(
 			attribute.String("monitor.id", monitor.ID),
 			attribute.String("worker.id", w.config.WorkerID),
+			attribute.String("worker.location", w.config.Location),
 		),
 	)
 	defer span.End()

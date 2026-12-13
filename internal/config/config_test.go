@@ -141,10 +141,18 @@ func TestLoadWorkerDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadWorkerRejectsInvalidLocation(t *testing.T) {
+	_, err := LoadWorker(env(map[string]string{"DATABASE_URL": testDSN, "WORKER_LOCATION": "EU West"}), "host-42")
+	if err == nil {
+		t.Fatal("LoadWorker() accepted location \"EU West\"")
+	}
+}
+
 func TestLoadWorkerOverrides(t *testing.T) {
 	cfg, err := LoadWorker(env(map[string]string{
 		"DATABASE_URL":            testDSN,
 		"WORKER_ID":               "worker-a",
+		"WORKER_LOCATION":         "eu-west",
 		"WORKER_POLL_INTERVAL":    "1s",
 		"WORKER_BATCH_SIZE":       "50",
 		"WORKER_CONCURRENCY":      "10",
@@ -158,6 +166,7 @@ func TestLoadWorkerOverrides(t *testing.T) {
 
 	want := worker.Config{
 		WorkerID:        "worker-a",
+		Location:        "eu-west",
 		PollInterval:    time.Second,
 		BatchSize:       50,
 		Concurrency:     10,

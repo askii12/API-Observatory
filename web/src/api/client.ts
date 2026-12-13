@@ -3,6 +3,7 @@ import type {
   ChannelInput,
   ChannelTestResult,
   Incident,
+  LocationState,
   Monitor,
   MonitorInput,
   NotificationChannel,
@@ -94,6 +95,10 @@ export class ApiClient {
 
   deleteMonitor(id: string) {
     return this.request<void>("DELETE", `/api/v1/monitors/${encodeURIComponent(id)}`);
+  }
+
+  listMonitorLocations(id: string, signal?: AbortSignal) {
+    return this.get<{ data: LocationState[] }>(`/api/v1/monitors/${encodeURIComponent(id)}/locations`, signal);
   }
 
   getSLO(id: string, signal?: AbortSignal) {

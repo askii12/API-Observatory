@@ -21,7 +21,10 @@ const leaseSafetyMargin = 10 * time.Second
 const MinLeaseDuration = time.Duration(domain.MaxMonitorTimeoutMs)*time.Millisecond + leaseSafetyMargin
 
 type Config struct {
-	WorkerID      string
+	WorkerID string
+	// Location is where this worker checks from (ADR-0011): every monitor
+	// is checked once per location.
+	Location      string
 	PollInterval  time.Duration
 	BatchSize     int
 	Concurrency   int
@@ -35,6 +38,7 @@ type Config struct {
 func DefaultConfig(workerID string) Config {
 	return Config{
 		WorkerID:        workerID,
+		Location:        domain.DefaultLocation,
 		PollInterval:    5 * time.Second,
 		BatchSize:       20,
 		Concurrency:     5,
@@ -46,6 +50,10 @@ func DefaultConfig(workerID string) Config {
 func (c Config) Validate() error {
 	if c.WorkerID == "" {
 		return fmt.Errorf("worker ID must not be empty")
+	}
+
+	if !domain.ValidLocation(c.Location) {
+		return fmt.Errorf("location must be 1 to 32 lower-case letters, digits or inner hyphens, got %q", c.Location)
 	}
 
 	if c.PollInterval <= 0 {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/askii12/api-observatory/internal/domain"
 )
 
 const (
@@ -23,6 +25,9 @@ type Store interface {
 	TryLock(ctx context.Context) (unlock func(), ok bool, err error)
 	DeleteProbeResultsBefore(ctx context.Context, cutoff time.Time, limit int) (int, error)
 	DeleteSettledNotificationsBefore(ctx context.Context, cutoff time.Time, limit int) (int, error)
+	// DeleteLocationsInactiveSince deletes schedules of locations not seen
+	// since cutoff, and the locations once they have none (ADR-0011).
+	DeleteLocationsInactiveSince(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
 
 // Pruner deletes probe results and settled notifications past their
@@ -101,6 +106,7 @@ func (p *Pruner) prune(ctx context.Context) error {
 	for _, t := range []table{
 		{name: TableProbeResults, retention: p.config.ProbeResults, delete: p.store.DeleteProbeResultsBefore},
 		{name: TableNotifications, retention: p.config.Notifications, delete: p.store.DeleteSettledNotificationsBefore},
+		{name: TableLocations, retention: domain.LocationExpiry, delete: p.store.DeleteLocationsInactiveSince},
 	} {
 		if t.retention == 0 {
 			continue

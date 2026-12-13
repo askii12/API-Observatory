@@ -8,6 +8,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"strings"
@@ -79,14 +80,14 @@ func (b *lockedBuffer) records(t *testing.T) []map[string]any {
 // It returns a function that stops the worker and waits for Run to return.
 func startWorker(
 	t *testing.T,
-	repo *MonitorRepository,
+	db *sql.DB,
 	results *ProbeResultRepository,
 	engine fakeEngine,
 	logs *lockedBuffer,
 ) (done <-chan error, stop func() error) {
 	t.Helper()
 
-	handler, err := worker.NewProbeHandler(engine, results, nil)
+	handler, err := worker.NewProbeHandler(engine, results, domain.DefaultLocation, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -94,13 +95,14 @@ func startWorker(
 	w, err := worker.New(
 		worker.Config{
 			WorkerID:        "e2e-worker",
+			Location:        domain.DefaultLocation,
 			PollInterval:    50 * time.Millisecond,
 			BatchSize:       10,
 			Concurrency:     5,
 			LeaseDuration:   time.Minute,
 			ShutdownTimeout: 5 * time.Second,
 		},
-		repo,
+		newTestScheduler(t, db),
 		handler,
 		slog.New(slog.NewJSONHandler(logs, nil)),
 		nil,
@@ -175,7 +177,7 @@ func TestWorkerProbesDueMonitorEndToEnd(t *testing.T) {
 		return successResult(m)
 	}}
 
-	_, stop := startWorker(t, repo, results, engine, logs)
+	_, stop := startWorker(t, db, results, engine, logs)
 
 	waitUntil(t, "the probe result is saved", func() bool {
 		return countResults(t, results, monitor.ID) == 1
@@ -201,7 +203,7 @@ func TestWorkerProbesDueMonitorEndToEnd(t *testing.T) {
 	err := db.QueryRowContext(
 		context.Background(),
 		`SELECT lease_owner, EXTRACT(EPOCH FROM next_run_at - NOW())
-		 FROM monitors WHERE id = $1`,
+		 FROM monitor_locations WHERE monitor_id = $1`,
 		monitor.ID,
 	).Scan(&leaseOwner, &secondsAhead)
 	if err != nil {
@@ -252,7 +254,7 @@ func TestWorkerSurvivesMonitorDeletedDuringProbe(t *testing.T) {
 		return successResult(m)
 	}}
 
-	done, stop := startWorker(t, repo, results, engine, logs)
+	done, stop := startWorker(t, db, results, engine, logs)
 
 	waitUntil(t, "the other monitor's result is saved", func() bool {
 		return countResults(t, results, kept.ID) == 1

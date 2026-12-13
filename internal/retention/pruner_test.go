@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/askii12/api-observatory/internal/domain"
 )
 
 type deleteCall struct {
@@ -49,6 +51,10 @@ func (f *fakeStore) DeleteProbeResultsBefore(_ context.Context, cutoff time.Time
 	return f.del(TableProbeResults, cutoff, limit)
 }
 
+func (f *fakeStore) DeleteLocationsInactiveSince(_ context.Context, cutoff time.Time, limit int) (int, error) {
+	return f.del(TableLocations, cutoff, limit)
+}
+
 func (f *fakeStore) DeleteSettledNotificationsBefore(_ context.Context, cutoff time.Time, limit int) (int, error) {
 	return f.del(TableNotifications, cutoff, limit)
 }
@@ -77,14 +83,18 @@ func TestPrunerDeletesInBatches(t *testing.T) {
 		t.Fatalf("prune() error = %v", err)
 	}
 
-	// Three batches for results (the third is short), one for notifications.
-	if len(store.calls) != 4 {
-		t.Fatalf("calls = %+v, want 3 + 1", store.calls)
+	// Three batches for results (the third is short), one for notifications,
+	// one for inactive locations.
+	if len(store.calls) != 5 {
+		t.Fatalf("calls = %+v, want 3 + 1 + 1", store.calls)
 	}
 	for i, call := range store.calls {
 		want := fixedNow.Add(-30 * 24 * time.Hour)
-		if call.table == TableNotifications {
+		switch call.table {
+		case TableNotifications:
 			want = fixedNow.Add(-10 * 24 * time.Hour)
+		case TableLocations:
+			want = fixedNow.Add(-domain.LocationExpiry)
 		}
 		if !call.cutoff.Equal(want) || call.limit != BatchSize {
 			t.Errorf("call %d = %+v, want cutoff %v, limit %d", i, call, want, BatchSize)

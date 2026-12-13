@@ -102,3 +102,32 @@ func deleteBatch(ctx context.Context, db *sql.DB, action, query string, cutoff t
 	}
 	return int(deleted), nil
 }
+
+// DeleteLocationsInactiveSince deletes up to limit schedules of locations
+// whose workers were last seen before cutoff, or never (ADR-0011). Once a
+// batch comes back short, it also deletes those locations.
+func (s *RetentionStore) DeleteLocationsInactiveSince(ctx context.Context, cutoff time.Time, limit int) (int, error) {
+	deleted, err := deleteBatch(ctx, s.db, "delete schedules of inactive locations", `
+		DELETE FROM monitor_locations
+		WHERE (monitor_id, location) IN (
+			SELECT ml.monitor_id, ml.location
+			FROM monitor_locations AS ml
+			WHERE NOT EXISTS (
+				SELECT 1 FROM worker_locations AS wl
+				WHERE wl.location = ml.location AND wl.last_seen_at >= $1
+			)
+			LIMIT $2
+		)
+	`, cutoff, limit)
+	if err != nil || deleted == limit {
+		return deleted, err
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		DELETE FROM worker_locations AS wl
+		WHERE wl.last_seen_at < $1
+		  AND NOT EXISTS (SELECT 1 FROM monitor_locations AS ml WHERE ml.location = wl.location)
+	`, cutoff); err != nil {
+		return deleted, fmt.Errorf("delete inactive locations: %w", err)
+	}
+	return deleted, nil
+}

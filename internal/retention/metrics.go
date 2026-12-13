@@ -10,6 +10,9 @@ import (
 const (
 	TableProbeResults  = "probe_results"
 	TableNotifications = "notifications"
+	// TableLocations counts monitor_locations rows of locations inactive
+	// for domain.LocationExpiry (ADR-0011).
+	TableLocations = "monitor_locations"
 )
 
 // Results for observatory_retention_runs_total.
@@ -51,7 +54,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}),
 	}
 
-	for _, t := range []string{TableProbeResults, TableNotifications} {
+	for _, t := range []string{TableProbeResults, TableNotifications, TableLocations} {
 		m.deleted.WithLabelValues(t)
 	}
 	for _, r := range []string{runCompleted, runSkipped, runError} {

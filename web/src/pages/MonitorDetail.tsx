@@ -37,6 +37,8 @@ export function MonitorDetail() {
     [id],
   );
   const analytics = useApi((client, signal) => client.getAnalytics(id, range, signal), [id, range], 60_000);
+  // Optional: the page works without it, so its errors are not shown.
+  const locations = useApi((client, signal) => client.listMonitorLocations(id, signal), [id], 60_000);
 
   if (overview.error?.status === 404 || overview.error?.status === 400) {
     return (
@@ -89,6 +91,9 @@ export function MonitorDetail() {
   // SLO card.
   const open = incidents.some((incident) => incident.resolved_at === null && incident.kind === "down");
   const metrics = analytics.data?.metrics;
+  // With one location (the usual deployment) there is nothing to compare.
+  const activeLocations = locations.data?.data ?? [];
+  const multiLocation = new Set(results.map((result) => result.location)).size > 1;
 
   return (
     <section>
@@ -122,6 +127,45 @@ export function MonitorDetail() {
         .
       </p>
       <ErrorNotice error={overview.error} />
+
+      {activeLocations.length > 1 && (
+        <>
+          <h3>Locations</h3>
+          <table className="locations">
+            <thead>
+              <tr>
+                <th>Location</th>
+                <th>State</th>
+                <th>Last check</th>
+                <th className="num">Latency</th>
+              </tr>
+            </thead>
+            <tbody>
+              {activeLocations.map((location) => (
+                <tr key={location.location}>
+                  <td>{location.location}</td>
+                  <td>{location.down ? <strong className="error-text">Down</strong> : <span className="ok-text">Up</span>}</td>
+                  <td>
+                    {location.last_check ? (
+                      <>
+                        <span className={location.last_check.status === "success" ? "ok-text" : "error-text"}>
+                          {location.last_check.status === "success" ? "OK" : "Failed"}
+                        </span>{" "}
+                        <span className="muted" title={formatDateTime(location.last_check.checked_at)}>
+                          {formatRelative(location.last_check.checked_at)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="muted">No checks yet</span>
+                    )}
+                  </td>
+                  <td className="num">{location.last_check ? formatMs(location.last_check.latency_ms) : "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
 
       {monitor.slo_target !== null && <SLOCard monitorId={monitor.id} />}
 
@@ -204,6 +248,7 @@ export function MonitorDetail() {
           <thead>
             <tr>
               <th>When</th>
+              {multiLocation && <th>Location</th>}
               <th>Result</th>
               <th className="num">Latency</th>
               <th>Details</th>
@@ -213,6 +258,7 @@ export function MonitorDetail() {
             {results.map((result) => (
               <tr key={result.id}>
                 <td title={formatDateTime(result.checked_at)}>{formatRelative(result.checked_at)}</td>
+                {multiLocation && <td>{result.location}</td>}
                 <td>
                   <span className={result.status === "success" ? "ok-text" : "error-text"}>
                     {result.status === "success" ? "OK" : "Failed"}

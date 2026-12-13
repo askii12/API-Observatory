@@ -40,11 +40,11 @@ flowchart LR
 - Views over the public API, plus monitor and notification channel changes for `admin` keys; signs in with an API key kept in `sessionStorage`.
 
 ### Worker process
-- Finds monitors due for execution.
+- Finds monitors due for execution in its location (`WORKER_LOCATION`, ADR-0011): every monitor has a schedule per location in `monitor_locations`, so each location checks every monitor. On every poll a worker marks its location active in `worker_locations` and adds the schedules its location is missing.
 - Runs bounded HTTP probes.
 - Normalizes outcomes.
 - Persists results.
-- Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).
+- Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005), and schedules of locations inactive for 24 hours (ADR-0011): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).
 - Applies results to alert rules and delivers queued notifications (`internal/notify`): a notifier loop claims due outbox rows with leases, sends signed webhooks and schedules retries (ADR-0004).
 - Runs a rule loop once a minute (`internal/worker/rules.go`), one worker at a time (advisory lock). It opens or resolves rule incidents, with their notifications, in a transaction that locks the monitor row:
   - SLO burn rates (ADR-0009): counts the checks of monitors with an SLO in one query; `slo_burn_fast` and `slo_burn_slow` incidents.
@@ -52,9 +52,11 @@ flowchart LR
 - Emits worker metrics and structured logs.
 
 ### PostgreSQL
-- `monitors`: target configuration and schedule metadata.
-- `probe_results`: immutable record of each execution. Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
-- `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures, ADR-0004) an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) or a latency anomaly (`latency_anomaly`, ADR-0010); at most one open per monitor and kind.
+- `monitors`: target configuration.
+- `monitor_locations`: per monitor and location, the schedule and lease, the `down` rule's counters and whether that location is down (ADR-0011).
+- `worker_locations`: each location and when one of its workers last polled; active while seen in the last 2 minutes.
+- `probe_results`: immutable record of each execution, with the `location` it ran from. Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
+- `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures in a majority of active locations, ADR-0004, ADR-0011), an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) or a latency anomaly (`latency_anomaly`, ADR-0010); at most one open per monitor and kind.
 - `latency_baselines`: each monitor's usual latency (median and MAD of the past week's successful checks), recomputed hourly by the rule loop (ADR-0010).
 - `notification_channels`: webhook targets; every enabled channel receives every incident (ADR-0004). The signing secret is stored but never returned by the API.
 - `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker. Sent and failed rows are deleted after `RETENTION_NOTIFICATIONS` (30 days); incidents are kept.
@@ -73,9 +75,9 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 
 1. User creates a monitor through the API.
 2. API validates and stores it.
-3. Worker selects due enabled monitors.
+3. Each location's workers select its due schedules of enabled monitors.
 4. Worker executes an HTTP request with timeout and redirect restrictions.
-5. Worker writes a probe result and, in the same transaction, applies it to the monitor's alert rule: updates the consecutive-failure counters and opens or resolves an incident, queueing a notification for each enabled channel (ADR-0004). Then it schedules the next run.
+5. Worker writes a probe result and, in the same transaction, applies it to the monitor's alert rule: updates its location's counters and `down` flag, and opens the incident when more than half of the active locations are down or resolves it when half or fewer are, queueing a notification for each enabled channel (ADR-0004). Then it schedules the next run.
 6. API serves current state and historical results.
 
 ## 5. Initial domain model
@@ -90,7 +92,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 - `alerts_enabled`, `failure_threshold`, `recovery_threshold`: the alert rule (defaults: on, 3, 1)
 - `slo_target`: availability objective in percent over a rolling 28 days, or null for none (ADR-0008). `GET /api/v1/monitors/{id}/slo` reports availability, error budget and burn rates for the last 1 h, 6 h, 24 h and 72 h, counted from `probe_results` in one query
 - `created_at`, `updated_at`: UTC timestamps
-- `next_run_at`: UTC timestamp
+- `next_run_at`: UTC timestamp; the earliest of its active locations. `GET /api/v1/monitors/{id}/locations` reports each active location's latest check and `down` state
 
 ### ProbeResult
 - `id`: UUID
@@ -132,7 +134,7 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 OpenTelemetry tracing, exported over OTLP/HTTP. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; then the processes install a global tracer provider (`internal/tracing`), and otherwise OpenTelemetry's no-op provider makes instrumentation nearly free.
 
 - API: one server span per request (`Trace` middleware), named after the route pattern (`GET /api/v1/monitors/{id}`), with method, path, `http.route` and status code. Only `5xx` marks a span as failed. A W3C `traceparent` header from the caller is continued.
-- Worker: one trace per processed monitor (`process monitor`, a new root even though monitors are claimed in batches), with `monitor.id` and `worker.id`. Child spans: `probe` (`probe.status`, latency, response status code) and the queries saving the result and settling the lease. A failed probe (endpoint down) is a result, not a span error; a lost lease is not an error either. The probe request carries no trace headers: monitored endpoints are third-party, and the probe must send exactly the request the monitor describes. The monitor URL is never recorded, since its query string may hold credentials.
+- Worker: one trace per processed monitor (`process monitor`, a new root even though monitors are claimed in batches), with `monitor.id`, `worker.id` and `worker.location`. Child spans: `probe` (`probe.status`, latency, response status code) and the queries saving the result and settling the lease. A failed probe (endpoint down) is a result, not a span error; a lost lease is not an error either. The probe request carries no trace headers: monitored endpoints are third-party, and the probe must send exactly the request the monitor describes. The monitor URL is never recorded, since its query string may hold credentials.
   When a result opens or resolves an incident, `process monitor` also carries `incident.transition`, `incident.id` and `incident.notifications`.
 - Rule loop: one trace per round (`evaluate rules`, a new root) with `rules.burn_candidates`, `rules.anomaly_candidates` and `rules.changes`, and the queries under it.
 - Notifier: one trace per delivery attempt (`deliver notification`, a new root), with `notification.id`, `notification.event`, `notification.attempt`, `notification.outcome` (`sent`, `retry`, `failed`), `incident.id` and `channel.id`. Child spans: `send webhook` (client, with the receiver's status code) and the query recording the outcome. Only a notification given up, or an outcome that could not be recorded, marks the trace as failed; a lost lease does not. Webhook requests carry no trace headers, and the channel URL and secret are never recorded.
@@ -159,6 +161,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 
 | Metric | Type | Meaning |
 |---|---|---|
+| `observatory_worker_info{location}` | gauge | Always 1; the location this worker checks from |
 | `observatory_worker_monitors_claimed_total` | counter | Monitors claimed for probing |
 | `observatory_worker_claim_errors_total` | counter | Failed claims, e.g. PostgreSQL unavailable |
 | `observatory_worker_monitor_failures_total{reason}` | counter | `lease_lost` or `error` |
@@ -180,7 +183,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_notifications_pending` | gauge | Notifications not yet sent or given up, including those waiting for a retry |
 | `observatory_notifications_overdue_seconds` | gauge | How long the most overdue pending notification has been due; grows when delivery stalls |
 | `observatory_alerting_state_errors_total` | counter | Scrapes in which the three gauges above could not be read |
-| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results` or `notifications` |
+| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results`, `notifications` or `monitor_locations` (inactive locations) |
 | `observatory_retention_runs_total{result}` | counter | Pruning rounds: `completed`, `skipped` (another worker holds the lock) or `error` |
 | `observatory_retention_last_success_timestamp_seconds` | gauge | This worker's last completed round; with several workers only the lock holder advances it, so alert on `max()` |
 

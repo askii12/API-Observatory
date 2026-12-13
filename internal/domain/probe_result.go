@@ -17,4 +17,6 @@ type ProbeResult struct {
 	LatencyMs    int64       `json:"latency_ms"`
 	ErrorMessage *string     `json:"error_message,omitempty"`
 	CheckedAt    time.Time   `json:"checked_at"`
+	// Location is where the check ran (ADR-0011).
+	Location string `json:"location"`
 }

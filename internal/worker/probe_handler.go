@@ -17,17 +17,20 @@ import (
 type ProbeHandler struct {
 	engine  probe.Engine
 	results domain.ProbeRecorder
-	metrics *Metrics
-	tracer  trace.Tracer
+	// location is recorded with every result (ADR-0011).
+	location string
+	metrics  *Metrics
+	tracer   trace.Tracer
 	// logger is slog.Default(), which cmd/worker configures; tests replace it.
 	logger *slog.Logger
 }
 
 // NewProbeHandler creates a handler that probes a monitor and saves the
-// result. Nil metrics fall back to collectors that are not exported.
+// result as checked from location. Nil metrics fall back to collectors that are not exported.
 func NewProbeHandler(
 	engine probe.Engine,
 	results domain.ProbeRecorder,
+	location string,
 	metrics *Metrics,
 ) (*ProbeHandler, error) {
 	if engine == nil {
@@ -38,16 +41,21 @@ func NewProbeHandler(
 		return nil, errors.New("probe recorder must not be nil")
 	}
 
+	if !domain.ValidLocation(location) {
+		return nil, fmt.Errorf("invalid location %q", location)
+	}
+
 	if metrics == nil {
 		metrics = NewMetrics(nil)
 	}
 
 	return &ProbeHandler{
-		engine:  engine,
-		results: results,
-		metrics: metrics,
-		tracer:  defaultTracer(),
-		logger:  slog.Default(),
+		engine:   engine,
+		results:  results,
+		location: location,
+		metrics:  metrics,
+		tracer:   defaultTracer(),
+		logger:   slog.Default(),
 	}, nil
 }
 
@@ -63,6 +71,7 @@ func (h *ProbeHandler) Handle(
 	if result.MonitorID == "" {
 		result.MonitorID = monitor.ID
 	}
+	result.Location = h.location
 
 	change, err := h.results.Record(ctx, result)
 	if err != nil {
@@ -90,6 +99,7 @@ func (h *ProbeHandler) Handle(
 			"notifications", change.Notifications,
 			"monitor_id", monitor.ID,
 			"monitor_name", monitor.Name,
+			"location", h.location,
 			traceIDAttr(ctx),
 		)
 	}

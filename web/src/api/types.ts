@@ -26,6 +26,15 @@ export interface ProbeResult {
   latency_ms: number;
   error_message?: string;
   checked_at: string;
+  // Where the check ran (ADR-0011).
+  location: string;
+}
+
+// A monitor's state in one active location (ADR-0011).
+export interface LocationState {
+  location: string;
+  down: boolean;
+  last_check: { status: "success" | "failure"; latency_ms: number; checked_at: string } | null;
 }
 
 // The rule that opened an incident (ADR-0004, ADR-0009, ADR-0010).

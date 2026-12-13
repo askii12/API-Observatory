@@ -94,7 +94,7 @@ func TestProbeHandlerRecordsProbeMetrics(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
 
-	handler, err := NewProbeHandler(engine, repository, metrics)
+	handler, err := NewProbeHandler(engine, repository, domain.DefaultLocation, metrics)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -244,7 +244,7 @@ func TestProbeHandlerCountsIncidentsAndAnnotatesSpan(t *testing.T) {
 			engine := &fakeProbeEngine{checkFn: func(context.Context, domain.Monitor) domain.ProbeResult {
 				return domain.ProbeResult{Status: domain.ProbeStatusFailure}
 			}}
-			handler, err := NewProbeHandler(engine, results, metrics)
+			handler, err := NewProbeHandler(engine, results, domain.DefaultLocation, metrics)
 			if err != nil {
 				t.Fatal(err)
 			}

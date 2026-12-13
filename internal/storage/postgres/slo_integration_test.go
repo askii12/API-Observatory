@@ -34,7 +34,7 @@ func TestMonitorSLOTargetPersists(t *testing.T) {
 	}
 
 	// The claim query returns it too.
-	claimed, err := repo.ClaimDue(ctx, "w1", 10, time.Minute)
+	claimed, err := newTestScheduler(t, db).ClaimDue(ctx, "w1", 10, time.Minute)
 	if err != nil || len(claimed) != 1 || claimed[0].SLOTarget == nil || *claimed[0].SLOTarget != 99.95 {
 		t.Errorf("ClaimDue = %+v, %v", claimed, err)
 	}

@@ -5,13 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
 
 // Record saves a probe result and applies it to the monitor's alert rule in
-// one transaction (ADR-0004): the result, the monitor's counters, any
+// one transaction (ADR-0004): the result, its location's counters, any
 // incident change and its notifications are committed together or not at all.
+//
+// The counters and the down flag are per location; the down incident opens
+// when more than half of the active locations are down and resolves when
+// half or fewer are (ADR-0011). With one location that is the plain rule.
 //
 // The monitor row is locked first, so results of one monitor are applied one
 // at a time even if two workers' leases overlapped. The partial unique index
@@ -30,13 +35,12 @@ func (r *ProbeResultRepository) Record(
 		}
 	}()
 
+	result.Location = resultLocation(result)
+
 	var rule domain.AlertRule
-	var counters domain.AlertCounters
 
 	err = tx.QueryRowContext(ctx, `
-		SELECT
-			alerts_enabled, failure_threshold, recovery_threshold,
-			consecutive_failures, consecutive_successes
+		SELECT alerts_enabled, failure_threshold, recovery_threshold
 		FROM monitors
 		WHERE id = $1
 		FOR UPDATE
@@ -44,8 +48,6 @@ func (r *ProbeResultRepository) Record(
 		&rule.Enabled,
 		&rule.FailureThreshold,
 		&rule.RecoveryThreshold,
-		&counters.ConsecutiveFailures,
-		&counters.ConsecutiveSuccesses,
 	)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		// Typically deleted while being probed.
@@ -53,6 +55,20 @@ func (r *ProbeResultRepository) Record(
 	}
 	if err != nil {
 		return domain.IncidentChange{}, fmt.Errorf("lock monitor: %w", err)
+	}
+
+	// The location's row exists once its workers have polled; a result
+	// recorded without one (tests, seeding) creates it.
+	var counters domain.AlertCounters
+	var down bool
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO monitor_locations (monitor_id, location)
+		VALUES ($1, $2)
+		ON CONFLICT (monitor_id, location) DO UPDATE SET location = EXCLUDED.location
+		RETURNING consecutive_failures, consecutive_successes, down
+	`, result.MonitorID, result.Location).Scan(&counters.ConsecutiveFailures, &counters.ConsecutiveSuccesses, &down)
+	if err != nil {
+		return domain.IncidentChange{}, fmt.Errorf("lock monitor location: %w", err)
 	}
 
 	var openIncidentID sql.NullString
@@ -68,15 +84,30 @@ func (r *ProbeResultRepository) Record(
 		return domain.IncidentChange{}, err
 	}
 
-	counters, transition := domain.EvaluateProbe(rule, counters, openIncidentID.Valid, result.Status)
+	// The plain rule decides this location's state; the locations together
+	// decide the incident.
+	counters, locationTransition := domain.EvaluateProbe(rule, counters, down, result.Status)
+	switch locationTransition {
+	case domain.IncidentOpened:
+		down = true
+	case domain.IncidentResolved:
+		down = false
+	}
 
 	if _, err = tx.ExecContext(ctx, `
-		UPDATE monitors
-		SET consecutive_failures = $2, consecutive_successes = $3
-		WHERE id = $1
-	`, result.MonitorID, counters.ConsecutiveFailures, counters.ConsecutiveSuccesses); err != nil {
+		UPDATE monitor_locations
+		SET consecutive_failures = $3, consecutive_successes = $4, down = $5
+		WHERE monitor_id = $1 AND location = $2
+	`, result.MonitorID, result.Location, counters.ConsecutiveFailures, counters.ConsecutiveSuccesses, down); err != nil {
 		return domain.IncidentChange{}, fmt.Errorf("update alert counters: %w", err)
 	}
+
+	downLocations, active, err := locationStates(ctx, tx, result.MonitorID, result.Location)
+	if err != nil {
+		return domain.IncidentChange{}, err
+	}
+	transition := domain.EvaluateLocations(openIncidentID.Valid, len(downLocations), active)
+	lastError := domain.DescribeDown(downLocations, active, result.ErrorMessage)
 
 	change = domain.IncidentChange{Transition: transition}
 
@@ -86,7 +117,7 @@ func (r *ProbeResultRepository) Record(
 			INSERT INTO incidents (monitor_id, opened_at, failure_count, last_error)
 			VALUES ($1, $2, $3, $4)
 			RETURNING id
-		`, result.MonitorID, result.CheckedAt, counters.ConsecutiveFailures, result.ErrorMessage).Scan(&change.IncidentID)
+		`, result.MonitorID, result.CheckedAt, max(counters.ConsecutiveFailures, 1), lastError).Scan(&change.IncidentID)
 		if err != nil {
 			return domain.IncidentChange{}, fmt.Errorf("open incident: %w", err)
 		}
@@ -107,7 +138,7 @@ func (r *ProbeResultRepository) Record(
 		if openIncidentID.Valid && result.Status == domain.ProbeStatusFailure {
 			if _, err = tx.ExecContext(ctx, `
 				UPDATE incidents SET last_error = $2 WHERE id = $1
-			`, openIncidentID.String, result.ErrorMessage); err != nil {
+			`, openIncidentID.String, lastError); err != nil {
 				return domain.IncidentChange{}, fmt.Errorf("update incident error: %w", err)
 			}
 		}
@@ -142,4 +173,31 @@ func queueNotifications(ctx context.Context, tx *sql.Tx, incidentID string, tran
 		return 0, fmt.Errorf("queue notifications: %w", err)
 	}
 	return int(count), nil
+}
+
+// locationStates returns, among the active locations, those where the
+// monitor is down (sorted), and how many locations are active. The
+// recording location counts as active even before its first heartbeat.
+func locationStates(ctx context.Context, tx *sql.Tx, monitorID, location string) (down []string, active int, err error) {
+	var downList string
+	err = tx.QueryRowContext(ctx, `
+		WITH active AS (
+			SELECT wl.location FROM worker_locations AS wl WHERE `+activeLocationSQL+`
+			UNION
+			SELECT $2::text
+		)
+		SELECT
+			COALESCE(string_agg(a.location, ',' ORDER BY a.location) FILTER (WHERE ml.down), ''),
+			COUNT(*)
+		FROM active AS a
+		LEFT JOIN monitor_locations AS ml
+			ON ml.monitor_id = $1 AND ml.location = a.location
+	`, monitorID, location).Scan(&downList, &active)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count down locations: %w", err)
+	}
+	if downList != "" {
+		down = strings.Split(downList, ",")
+	}
+	return down, active, nil
 }

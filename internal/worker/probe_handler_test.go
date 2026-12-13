@@ -56,7 +56,7 @@ func TestNewProbeHandler(t *testing.T) {
 	}
 
 	t.Run("creates handler with valid dependencies", func(t *testing.T) {
-		handler, err := NewProbeHandler(engine, repository, nil)
+		handler, err := NewProbeHandler(engine, repository, domain.DefaultLocation, nil)
 
 		if err != nil {
 			t.Fatalf("NewProbeHandler() error = %v", err)
@@ -68,7 +68,7 @@ func TestNewProbeHandler(t *testing.T) {
 	})
 
 	t.Run("rejects nil engine", func(t *testing.T) {
-		_, err := NewProbeHandler(nil, repository, nil)
+		_, err := NewProbeHandler(nil, repository, domain.DefaultLocation, nil)
 
 		if err == nil {
 			t.Fatal("expected error for nil engine")
@@ -76,7 +76,7 @@ func TestNewProbeHandler(t *testing.T) {
 	})
 
 	t.Run("rejects nil repository", func(t *testing.T) {
-		_, err := NewProbeHandler(engine, nil, nil)
+		_, err := NewProbeHandler(engine, nil, domain.DefaultLocation, nil)
 
 		if err == nil {
 			t.Fatal("expected error for nil repository")
@@ -121,7 +121,7 @@ func TestProbeHandlerSavesSuccessfulResult(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository, nil)
+	handler, err := NewProbeHandler(engine, repository, domain.DefaultLocation, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -174,7 +174,7 @@ func TestProbeHandlerSavesFailedResult(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository, nil)
+	handler, err := NewProbeHandler(engine, repository, domain.DefaultLocation, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -211,7 +211,7 @@ func TestProbeHandlerFillsMissingMonitorID(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository, nil)
+	handler, err := NewProbeHandler(engine, repository, domain.DefaultLocation, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -246,7 +246,7 @@ func TestProbeHandlerReturnsRepositoryError(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, repository, nil)
+	handler, err := NewProbeHandler(engine, repository, domain.DefaultLocation, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}
@@ -288,7 +288,7 @@ func TestProbeHandlerLogsIncidentChanges(t *testing.T) {
 				change:   tt.change,
 			}
 
-			handler, err := NewProbeHandler(engine, results, nil)
+			handler, err := NewProbeHandler(engine, results, domain.DefaultLocation, nil)
 			if err != nil {
 				t.Fatalf("NewProbeHandler() error = %v", err)
 			}

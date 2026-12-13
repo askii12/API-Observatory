@@ -63,10 +63,11 @@ func New(
 		config:    config,
 		scheduler: scheduler,
 		handler:   handler,
-		logger:    logger.With("worker_id", config.WorkerID),
+		logger:    logger.With("worker_id", config.WorkerID, "location", config.Location),
 		metrics:   metrics,
 		tracer:    defaultTracer(),
 	}
+	metrics.info.WithLabelValues(config.Location).Set(1)
 	// Count startup as activity, so the worker is healthy before its first
 	// poll completes.
 	w.recordPoll(time.Now())

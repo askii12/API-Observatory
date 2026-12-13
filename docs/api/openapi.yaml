@@ -647,6 +647,43 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/monitors/{id}/locations:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Results]
+      summary: State per location
+      description: |
+        The monitor's latest check and `down` state in each active location
+        (ADR-0011): a location whose workers polled in the last 2 minutes.
+        Sorted by location. A deployment with one location returns one entry.
+      operationId: listMonitorLocations
+      x-required-role: viewer
+      responses:
+        "200":
+          description: The active locations.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LocationState"
+        "400":
+          $ref: "#/components/responses/InvalidMonitorID"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/api-keys:
     get:
       tags: [API keys]
@@ -881,6 +918,7 @@ components:
       schema:
         type: string
         enum: [open, resolved]
+
     IncidentKind:
       name: kind
       in: query
@@ -1124,7 +1162,7 @@ components:
         next_run_at:
           type: string
           format: date-time
-          description: When the monitor is next due for a probe.
+          description: When the monitor is next due for a probe, in the first of its active locations (ADR-0011).
         created_at:
           type: string
           format: date-time
@@ -1303,7 +1341,7 @@ components:
 
     ProbeResult:
       type: object
-      required: [id, monitor_id, status, latency_ms, checked_at]
+      required: [id, monitor_id, status, latency_ms, checked_at, location]
       properties:
         id:
           type: string
@@ -1328,6 +1366,10 @@ components:
         checked_at:
           type: string
           format: date-time
+        location:
+          type: string
+          description: The location of the worker that ran the check (ADR-0011); `default` unless workers set `WORKER_LOCATION`.
+          example: eu-west
 
     Incident:
       type: object
@@ -1354,10 +1396,36 @@ components:
           description: When it was resolved, by a probe or the rule evaluation; null while open.
         failure_count:
           type: integer
-          description: When the incident opened, the consecutive failures (down), the failed checks in the level's long window (burn rate), or the recent checks compared (latency anomaly).
+          description: When the incident opened, the consecutive failures in the location that opened it (down), the failed checks in the level's long window (burn rate), or the recent checks compared (latency anomaly).
         last_error:
           type: [string, "null"]
-          description: For down, the error of the latest failed probe while the incident was open; otherwise what opened it (burn rates, or recent against usual latency).
+          description: "For down, the error of the latest failed probe while the incident was open, prefixed with the failing locations when there are several (`down in eu-west, us-east (2 of 3): ...`); otherwise what opened it (burn rates, or recent against usual latency)."
+
+    LocationState:
+      type: object
+      required: [location, down, last_check]
+      properties:
+        location:
+          type: string
+          example: eu-west
+        down:
+          type: boolean
+          description: The location reached `failure_threshold` and not yet `recovery_threshold`. A `down` incident opens when more than half of the active locations are down.
+        last_check:
+          description: The location's latest check; null before its first.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [status, latency_ms, checked_at]
+              properties:
+                status:
+                  type: string
+                  enum: [success, failure]
+                latency_ms:
+                  type: integer
+                checked_at:
+                  type: string
+                  format: date-time
 
     IncidentKind:
       type: string

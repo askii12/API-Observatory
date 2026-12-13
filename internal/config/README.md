@@ -36,6 +36,7 @@ Never commit real secrets. `.env` is ignored by Git; `.env.example` holds only l
 | Variable | Default | Description |
 |---|---|---|
 | `WORKER_ID` | `<hostname>-<pid>` | Lease owner identity; must be unique per running worker |
+| `WORKER_LOCATION` | `default` | Where this worker checks from (ADR-0011): 1–32 lower-case letters, digits or inner hyphens, such as `eu-west`. Every monitor is checked once per location; a `down` incident needs a majority of active locations |
 | `WORKER_POLL_INTERVAL` | `5s` | Delay between polls; also the retry delay after a failed probe |
 | `WORKER_BATCH_SIZE` | `20` | Maximum monitors claimed per poll (capped by concurrency) |
 | `WORKER_CONCURRENCY` | `5` | Maximum probes running at once |

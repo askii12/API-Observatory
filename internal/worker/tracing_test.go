@@ -191,7 +191,7 @@ func TestProbeHandlerTracesProbe(t *testing.T) {
 		},
 	}
 
-	handler, err := NewProbeHandler(engine, results, nil)
+	handler, err := NewProbeHandler(engine, results, domain.DefaultLocation, nil)
 	if err != nil {
 		t.Fatalf("NewProbeHandler() error = %v", err)
 	}

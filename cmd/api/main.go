@@ -187,6 +187,7 @@ func newRouter(db *sql.DB) http.Handler {
 	)
 	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo)
 	sloHandler := httptransport.NewSLOHandler(monitorRepo, sloRepo)
+	locationHandler := httptransport.NewLocationHandler(monitorRepo)
 	channelHandler := httptransport.NewNotificationChannelHandler(
 		channelRepo,
 		notify.NewChannelTester(
@@ -220,6 +221,7 @@ func newRouter(db *sql.DB) http.Handler {
 	route("GET /api/v1/monitors/{id}/results", viewer, probeResultHandler.List)
 	route("GET /api/v1/monitors/{id}/analytics", viewer, analyticsHandler.Get)
 	route("GET /api/v1/monitors/{id}/slo", viewer, sloHandler.Get)
+	route("GET /api/v1/monitors/{id}/locations", viewer, locationHandler.List)
 	route("GET /api/v1/monitors/{id}/incidents", viewer, incidentHandler.ListByMonitor)
 	route("GET /api/v1/incidents", viewer, incidentHandler.List)
 

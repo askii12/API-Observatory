@@ -85,6 +85,7 @@ func (f *fakeHandler) Handle(
 func testConfig() Config {
 	return Config{
 		WorkerID:        "test-worker",
+		Location:        domain.DefaultLocation,
 		PollInterval:    time.Second,
 		BatchSize:       10,
 		Concurrency:     3,

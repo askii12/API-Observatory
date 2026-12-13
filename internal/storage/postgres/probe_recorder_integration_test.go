@@ -48,9 +48,10 @@ func readAlertState(t *testing.T, db *sql.DB, monitorID string) monitorAlertStat
 
 	var state monitorAlertState
 	err := db.QueryRow(`
-		SELECT consecutive_failures, consecutive_successes,
+		SELECT
+			COALESCE((SELECT consecutive_failures FROM monitor_locations WHERE monitor_id = $1 AND location = 'default'), 0),
+			COALESCE((SELECT consecutive_successes FROM monitor_locations WHERE monitor_id = $1 AND location = 'default'), 0),
 			(SELECT COUNT(*) FROM probe_results WHERE monitor_id = $1)
-		FROM monitors WHERE id = $1
 	`, monitorID).Scan(&state.failures, &state.successes, &state.results)
 	if err != nil {
 		t.Fatalf("read alert state: %v", err)

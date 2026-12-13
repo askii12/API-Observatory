@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sync"
@@ -36,15 +37,16 @@ func createClaimTestMonitor(
 	return monitor
 }
 
-func TestMonitorRepositoryClaimDue(t *testing.T) {
+func TestMonitorSchedulerClaimDue(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	createClaimTestMonitor(t, repo, "Monitor 1", true)
 	createClaimTestMonitor(t, repo, "Monitor 2", true)
 	createClaimTestMonitor(t, repo, "Monitor 3", true)
 
-	firstBatch, err := repo.ClaimDue(
+	firstBatch, err := sched.ClaimDue(
 		ctx,
 		"worker-1",
 		2,
@@ -58,7 +60,7 @@ func TestMonitorRepositoryClaimDue(t *testing.T) {
 		t.Fatalf("expected 2 claimed monitors, got %d", len(firstBatch))
 	}
 
-	secondBatch, err := repo.ClaimDue(
+	secondBatch, err := sched.ClaimDue(
 		ctx,
 		"worker-2",
 		2,
@@ -72,7 +74,7 @@ func TestMonitorRepositoryClaimDue(t *testing.T) {
 		t.Fatalf("expected 1 remaining monitor, got %d", len(secondBatch))
 	}
 
-	thirdBatch, err := repo.ClaimDue(
+	thirdBatch, err := sched.ClaimDue(
 		ctx,
 		"worker-3",
 		2,
@@ -91,7 +93,7 @@ func TestMonitorRepositoryClaimDue(t *testing.T) {
 
 	err = db.QueryRowContext(
 		ctx,
-		`SELECT COUNT(*) FROM monitors
+		`SELECT COUNT(*) FROM monitor_locations
 		 WHERE lease_owner IS NOT NULL
 		   AND lease_expires_at > NOW()`,
 	).Scan(&leasedCount)
@@ -104,13 +106,14 @@ func TestMonitorRepositoryClaimDue(t *testing.T) {
 	}
 }
 
-func TestMonitorRepositoryClaimDueReclaimsExpiredLease(t *testing.T) {
+func TestMonitorSchedulerClaimDueReclaimsExpiredLease(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	monitor := createClaimTestMonitor(t, repo, "Expiring monitor", true)
 
-	firstBatch, err := repo.ClaimDue(
+	firstBatch, err := sched.ClaimDue(
 		ctx,
 		"worker-1",
 		1,
@@ -127,16 +130,16 @@ func TestMonitorRepositoryClaimDueReclaimsExpiredLease(t *testing.T) {
 	// Simulate an expired lease without waiting.
 	_, err = db.ExecContext(
 		ctx,
-		`UPDATE monitors
+		`UPDATE monitor_locations
 		 SET lease_expires_at = NOW() - INTERVAL '1 second'
-		 WHERE id = $1`,
+		 WHERE monitor_id = $1`,
 		monitor.ID,
 	)
 	if err != nil {
 		t.Fatalf("expire lease: %v", err)
 	}
 
-	secondBatch, err := repo.ClaimDue(
+	secondBatch, err := sched.ClaimDue(
 		ctx,
 		"worker-2",
 		1,
@@ -159,8 +162,9 @@ func TestMonitorRepositoryClaimDueReclaimsExpiredLease(t *testing.T) {
 	}
 }
 
-func TestMonitorRepositoryClaimDueSkipsDisabledAndFutureMonitors(t *testing.T) {
+func TestMonitorSchedulerClaimDueSkipsDisabledAndFutureMonitors(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	createClaimTestMonitor(t, repo, "Disabled monitor", false)
@@ -174,16 +178,15 @@ func TestMonitorRepositoryClaimDueSkipsDisabledAndFutureMonitors(t *testing.T) {
 
 	_, err := db.ExecContext(
 		ctx,
-		`UPDATE monitors
-		 SET next_run_at = NOW() + INTERVAL '1 hour'
-		 WHERE id = $1`,
+		`INSERT INTO monitor_locations (monitor_id, location, next_run_at)
+		 VALUES ($1, 'default', NOW() + INTERVAL '1 hour')`,
 		futureMonitor.ID,
 	)
 	if err != nil {
 		t.Fatalf("schedule future monitor: %v", err)
 	}
 
-	claimed, err := repo.ClaimDue(
+	claimed, err := sched.ClaimDue(
 		ctx,
 		"worker-1",
 		10,
@@ -198,8 +201,9 @@ func TestMonitorRepositoryClaimDueSkipsDisabledAndFutureMonitors(t *testing.T) {
 	}
 }
 
-func TestMonitorRepositoryClaimDueRejectsInvalidArguments(t *testing.T) {
-	_, repo := setupIntegrationDB(t)
+func TestMonitorSchedulerClaimDueRejectsInvalidArguments(t *testing.T) {
+	db, _ := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -254,7 +258,7 @@ func TestMonitorRepositoryClaimDueRejectsInvalidArguments(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := repo.ClaimDue(
+			_, err := sched.ClaimDue(
 				ctx,
 				tt.workerID,
 				tt.limit,
@@ -267,13 +271,14 @@ func TestMonitorRepositoryClaimDueRejectsInvalidArguments(t *testing.T) {
 		})
 	}
 }
-func TestMonitorRepositoryComplete(t *testing.T) {
+func TestMonitorSchedulerComplete(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	monitor := createClaimTestMonitor(t, repo, "Complete monitor", true)
 
-	claimed, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	claimed, err := sched.ClaimDue(ctx, "worker-1", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("claim monitor: %v", err)
 	}
@@ -281,7 +286,7 @@ func TestMonitorRepositoryComplete(t *testing.T) {
 		t.Fatalf("expected 1 claimed monitor, got %d", len(claimed))
 	}
 
-	if err := repo.Complete(ctx, monitor.ID, "worker-1"); err != nil {
+	if err := sched.Complete(ctx, monitor.ID, "worker-1"); err != nil {
 		t.Fatalf("complete monitor: %v", err)
 	}
 
@@ -295,8 +300,8 @@ func TestMonitorRepositoryComplete(t *testing.T) {
             next_run_at > NOW() + INTERVAL '55 seconds',
             lease_owner IS NULL,
             lease_expires_at IS NULL
-         FROM monitors
-         WHERE id = $1`,
+         FROM monitor_locations
+         WHERE monitor_id = $1`,
 		monitor.ID,
 	).Scan(
 		&nextRunIsFuture,
@@ -317,13 +322,14 @@ func TestMonitorRepositoryComplete(t *testing.T) {
 		t.Error("expected lease_expires_at to be NULL")
 	}
 }
-func TestMonitorRepositoryRelease(t *testing.T) {
+func TestMonitorSchedulerRelease(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	monitor := createClaimTestMonitor(t, repo, "Release monitor", true)
 
-	claimed, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	claimed, err := sched.ClaimDue(ctx, "worker-1", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("claim monitor: %v", err)
 	}
@@ -333,7 +339,7 @@ func TestMonitorRepositoryRelease(t *testing.T) {
 
 	retryAfter := 2 * time.Minute
 
-	if err := repo.Release(ctx, monitor.ID, "worker-1", retryAfter); err != nil {
+	if err := sched.Release(ctx, monitor.ID, "worker-1", retryAfter); err != nil {
 		t.Fatalf("release monitor: %v", err)
 	}
 
@@ -347,8 +353,8 @@ func TestMonitorRepositoryRelease(t *testing.T) {
             next_run_at > NOW() + INTERVAL '110 seconds',
             lease_owner IS NULL,
             lease_expires_at IS NULL
-         FROM monitors
-         WHERE id = $1`,
+         FROM monitor_locations
+         WHERE monitor_id = $1`,
 		monitor.ID,
 	).Scan(
 		&retryIsScheduled,
@@ -370,7 +376,7 @@ func TestMonitorRepositoryRelease(t *testing.T) {
 	}
 
 	// The monitor must not be claimable before its retry time.
-	nextBatch, err := repo.ClaimDue(ctx, "worker-2", 1, time.Minute)
+	nextBatch, err := sched.ClaimDue(ctx, "worker-2", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("claim released monitor: %v", err)
 	}
@@ -378,90 +384,94 @@ func TestMonitorRepositoryRelease(t *testing.T) {
 		t.Errorf("expected no monitor to be claimable yet, got %d", len(nextBatch))
 	}
 }
-func TestMonitorRepositoryCompleteRejectsWrongWorker(t *testing.T) {
-	_, repo := setupIntegrationDB(t)
+func TestMonitorSchedulerCompleteRejectsWrongWorker(t *testing.T) {
+	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	monitor := createClaimTestMonitor(t, repo, "Ownership monitor", true)
 
-	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	_, err := sched.ClaimDue(ctx, "worker-1", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("claim monitor: %v", err)
 	}
 
-	err = repo.Complete(ctx, monitor.ID, "worker-2")
+	err = sched.Complete(ctx, monitor.ID, "worker-2")
 	if !errors.Is(err, domain.ErrLeaseLost) {
 		t.Fatalf("Complete() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
 }
 
-func TestMonitorRepositoryReleaseRejectsWrongWorker(t *testing.T) {
-	_, repo := setupIntegrationDB(t)
+func TestMonitorSchedulerReleaseRejectsWrongWorker(t *testing.T) {
+	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	monitor := createClaimTestMonitor(t, repo, "Ownership monitor", true)
 
-	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	_, err := sched.ClaimDue(ctx, "worker-1", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("claim monitor: %v", err)
 	}
 
-	err = repo.Release(ctx, monitor.ID, "worker-2", time.Minute)
+	err = sched.Release(ctx, monitor.ID, "worker-2", time.Minute)
 	if !errors.Is(err, domain.ErrLeaseLost) {
 		t.Fatalf("Release() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
 }
-func TestMonitorRepositoryCompleteRejectsExpiredLease(t *testing.T) {
+func TestMonitorSchedulerCompleteRejectsExpiredLease(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	monitor := createClaimTestMonitor(t, repo, "Expired lease monitor", true)
 
-	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	_, err := sched.ClaimDue(ctx, "worker-1", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("claim monitor: %v", err)
 	}
 
 	_, err = db.ExecContext(
 		ctx,
-		`UPDATE monitors
+		`UPDATE monitor_locations
          SET lease_expires_at = NOW() - INTERVAL '1 second'
-         WHERE id = $1`,
+         WHERE monitor_id = $1`,
 		monitor.ID,
 	)
 	if err != nil {
 		t.Fatalf("expire lease: %v", err)
 	}
 
-	err = repo.Complete(ctx, monitor.ID, "worker-1")
+	err = sched.Complete(ctx, monitor.ID, "worker-1")
 	if !errors.Is(err, domain.ErrLeaseLost) {
 		t.Fatalf("Complete() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
 }
 
-func TestMonitorRepositoryReleaseRejectsExpiredLease(t *testing.T) {
+func TestMonitorSchedulerReleaseRejectsExpiredLease(t *testing.T) {
 	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	monitor := createClaimTestMonitor(t, repo, "Expired lease monitor", true)
 
-	_, err := repo.ClaimDue(ctx, "worker-1", 1, time.Minute)
+	_, err := sched.ClaimDue(ctx, "worker-1", 1, time.Minute)
 	if err != nil {
 		t.Fatalf("claim monitor: %v", err)
 	}
 
 	_, err = db.ExecContext(
 		ctx,
-		`UPDATE monitors
+		`UPDATE monitor_locations
          SET lease_expires_at = NOW() - INTERVAL '1 second'
-         WHERE id = $1`,
+         WHERE monitor_id = $1`,
 		monitor.ID,
 	)
 	if err != nil {
 		t.Fatalf("expire lease: %v", err)
 	}
 
-	err = repo.Release(ctx, monitor.ID, "worker-1", time.Minute)
+	err = sched.Release(ctx, monitor.ID, "worker-1", time.Minute)
 	if !errors.Is(err, domain.ErrLeaseLost) {
 		t.Fatalf("Release() error = %v, want %v", err, domain.ErrLeaseLost)
 	}
@@ -469,8 +479,9 @@ func TestMonitorRepositoryReleaseRejectsExpiredLease(t *testing.T) {
 
 // Several workers claiming at the same moment must never receive the same
 // monitor: FOR UPDATE SKIP LOCKED plus the lease make claims exclusive.
-func TestMonitorRepositoryClaimDueConcurrentWorkersNeverShareMonitor(t *testing.T) {
-	_, repo := setupIntegrationDB(t)
+func TestMonitorSchedulerClaimDueConcurrentWorkersNeverShareMonitor(t *testing.T) {
+	db, repo := setupIntegrationDB(t)
+	sched := newTestScheduler(t, db)
 	ctx := context.Background()
 
 	const (
@@ -494,7 +505,7 @@ func TestMonitorRepositoryClaimDueConcurrentWorkersNeverShareMonitor(t *testing.
 
 			workerID := fmt.Sprintf("worker-%d", w)
 			for {
-				batch, err := repo.ClaimDue(ctx, workerID, batchSize, time.Minute)
+				batch, err := sched.ClaimDue(ctx, workerID, batchSize, time.Minute)
 				if err != nil {
 					errs <- fmt.Errorf("%s: %w", workerID, err)
 					return
@@ -530,4 +541,13 @@ func TestMonitorRepositoryClaimDueConcurrentWorkersNeverShareMonitor(t *testing.
 	if len(owners) != monitorCount {
 		t.Errorf("claimed %d distinct monitors, want %d", len(owners), monitorCount)
 	}
+}
+
+func newTestScheduler(t *testing.T, db *sql.DB) *MonitorScheduler {
+	t.Helper()
+	scheduler, err := NewMonitorScheduler(db, domain.DefaultLocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scheduler
 }
