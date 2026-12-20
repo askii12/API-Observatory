@@ -55,6 +55,7 @@ Limits are kept per API process (ADR-0015). Rates may be fractional, bursts are 
 | `PPROF_ENABLED` | `false` | Same as for the API |
 | `RETENTION_PROBE_RESULTS` | `720h` (30 days) | How long probe results are kept. `0` keeps them forever; otherwise at least `168h`, the 7-day analytics window (ADR-0005). Keep at least `672h` for SLOs: they look back 28 days (ADR-0008) |
 | `RETENTION_NOTIFICATIONS` | `720h` (30 days) | How long sent and failed notifications are kept; pending ones are never deleted. `0` keeps them forever |
+| `RETENTION_AUDIT_LOG` | `8760h` (365 days) | How long audit events are kept (ADR-0020). `0` keeps them forever |
 
 `WORKER_CONCURRENCY` should stay below the database pool size (currently 10 connections), since each probe writes its result. The notifier and the pruner use connections too; the pruner holds one for its lock while it runs.
 

@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -55,6 +56,7 @@ func (a *Authenticator) Require(role domain.Role, next http.HandlerFunc) http.Ha
 		}
 
 		setAPIKeyID(r.Context(), key.ID)
+		r = r.WithContext(context.WithValue(r.Context(), apiKeyContextKey{}, key))
 		trace.SpanFromContext(r.Context()).SetAttributes(
 			attribute.String("api_key.id", key.ID),
 			attribute.String("api_key.role", string(key.Role)),

@@ -59,3 +59,4 @@ Status as of 2026-12-13: M0–M7 are done. Notes in italics record where the imp
 - [x] Maintenance windows — *one-off windows of up to 7 days over chosen monitors: no incident opens, and their checks, marked when recorded, are left out of availability and the SLO; shown on the status page for public monitors (ADR-0016)*
 - [x] TLS certificate expiry — *each `https` check records the earliest expiry in its certificate chain; a `tls_expiry` incident opens within a per-monitor threshold, 14 days by default (ADR-0017)*
 - [x] Response assertions — *expected status codes per monitor and a required substring in the first 64 KiB of the body; a failed check never stores the body (ADR-0019)*
+- [x] Audit log — *who changed which monitor, channel, maintenance window or API key, and when, with the names of the changed fields but never their values; kept 365 days, admin only (ADR-0020)*

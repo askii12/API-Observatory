@@ -19,6 +19,9 @@ const (
 	// TableMaintenance counts maintenance windows that ended more than
 	// domain.MaintenanceExpiry ago (ADR-0016).
 	TableMaintenance = "maintenance_windows"
+	// TableAuditEvents counts audit events older than the audit log
+	// retention (ADR-0020).
+	TableAuditEvents = "audit_events"
 )
 
 // Results for observatory_retention_runs_total.

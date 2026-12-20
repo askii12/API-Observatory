@@ -182,6 +182,9 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 3
 .field input:hover, .field select:hover, .field textarea:hover { border-color: color-mix(in srgb, var(--text) 26%, transparent); }
 .field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--bad); }
 .field .hint, .field-error { margin: 0; font-size: 13px; }
+.inline-field { flex: none; max-width: 280px; margin-bottom: 16px; }
+.nowrap { white-space: nowrap; }
+.pager { margin: 16px 0 0; justify-content: flex-end; }
 .row { display: flex; gap: 16px; flex-wrap: wrap; }
 .check { display: flex; align-items: center; gap: 8px; }
 .check input { accent-color: var(--accent); }

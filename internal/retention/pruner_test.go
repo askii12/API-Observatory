@@ -63,6 +63,10 @@ func (f *fakeStore) DeleteMaintenanceEndedBefore(_ context.Context, cutoff time.
 	return f.del(TableMaintenance, cutoff, limit)
 }
 
+func (f *fakeStore) DeleteAuditEventsBefore(_ context.Context, cutoff time.Time, limit int) (int, error) {
+	return f.del(TableAuditEvents, cutoff, limit)
+}
+
 func (f *fakeStore) DeleteSettledNotificationsBefore(_ context.Context, cutoff time.Time, limit int) (int, error) {
 	return f.del(TableNotifications, cutoff, limit)
 }
@@ -242,5 +246,39 @@ func TestConfigValidate(t *testing.T) {
 
 	if _, err := NewPruner(&fakeStore{}, Config{ProbeResults: day}, slog.New(slog.DiscardHandler), nil); err == nil {
 		t.Error("NewPruner accepted a retention shorter than the analytics window")
+	}
+}
+
+func TestPrunerDeletesAuditEvents(t *testing.T) {
+	store := &fakeStore{remaining: map[string]int{TableAuditEvents: 4}}
+	p, metrics := newTestPruner(t, store, Config{AuditLog: DefaultAuditRetention})
+
+	if err := p.prune(context.Background()); err != nil {
+		t.Fatalf("prune() error = %v", err)
+	}
+
+	var found bool
+	for _, call := range store.calls {
+		if call.table == TableAuditEvents {
+			found = true
+			if want := fixedNow.Add(-DefaultAuditRetention); !call.cutoff.Equal(want) {
+				t.Errorf("audit cutoff = %v, want %v", call.cutoff, want)
+			}
+		}
+	}
+	if !found || store.remaining[TableAuditEvents] != 0 {
+		t.Errorf("calls = %+v, remaining = %v", store.calls, store.remaining)
+	}
+	if got := testutil.ToFloat64(metrics.deleted.WithLabelValues(TableAuditEvents)); got != 4 {
+		t.Errorf("deleted audit events = %v, want 4", got)
+	}
+}
+
+func TestConfigRejectsNegativeAuditRetention(t *testing.T) {
+	if err := (Config{AuditLog: -time.Hour}).Validate(); err == nil {
+		t.Error("negative audit log retention accepted")
+	}
+	if got := DefaultConfig().AuditLog; got != 365*24*time.Hour {
+		t.Errorf("default audit log retention = %v", got)
 	}
 }

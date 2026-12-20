@@ -10,11 +10,13 @@ import (
 )
 
 type APIKeyHandler struct {
-	repo domain.APIKeyRepository
+	repo  domain.APIKeyRepository
+	audit *Auditor
 }
 
-func NewAPIKeyHandler(repo domain.APIKeyRepository) *APIKeyHandler {
-	return &APIKeyHandler{repo: repo}
+// NewAPIKeyHandler records changes with audit; nil records nothing.
+func NewAPIKeyHandler(repo domain.APIKeyRepository, audit *Auditor) *APIKeyHandler {
+	return &APIKeyHandler{repo: repo, audit: audit}
 }
 
 type createAPIKeyRequest struct {
@@ -47,6 +49,7 @@ func (h *APIKeyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "failed to create API key", err)
 		return
 	}
+	h.audit.created(r, domain.AuditTargetAPIKey, key.ID, key.Name)
 
 	// Never cached: the key is shown once.
 	w.Header().Set("Cache-Control", "no-store")
@@ -69,7 +72,20 @@ func (h *APIKeyHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.repo.Delete(r.Context(), id)
+	// The audit log keeps the name of the revoked key; keys are few.
+	name := ""
+	keys, err := h.repo.List(r.Context())
+	if err != nil {
+		writeInternalError(w, r, "failed to delete API key", err)
+		return
+	}
+	for _, key := range keys {
+		if key.ID == id {
+			name = key.Name
+		}
+	}
+
+	err = h.repo.Delete(r.Context(), id)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, "API key not found")
@@ -78,6 +94,7 @@ func (h *APIKeyHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeInternalError(w, r, "failed to delete API key", err)
 	default:
+		h.audit.deleted(r, domain.AuditTargetAPIKey, id, name)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

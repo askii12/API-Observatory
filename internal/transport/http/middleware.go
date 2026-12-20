@@ -26,7 +26,8 @@ type requestInfoContextKey struct{}
 // requestInfo collects what inner middleware learns about a request for the
 // record RequestLogger writes when it completes.
 type requestInfo struct {
-	apiKeyID string
+	apiKeyID  string
+	requestID string
 }
 
 // setAPIKeyID records the authenticated key for the request log record.
@@ -61,7 +62,7 @@ func RequestLogger(logger *slog.Logger, next http.Handler) http.Handler {
 		if spanContext := trace.SpanContextFromContext(r.Context()); spanContext.IsValid() {
 			requestLogger = requestLogger.With("trace_id", spanContext.TraceID().String())
 		}
-		info := &requestInfo{}
+		info := &requestInfo{requestID: requestID}
 		ctx := context.WithValue(r.Context(), loggerContextKey{}, requestLogger)
 		r = r.WithContext(context.WithValue(ctx, requestInfoContextKey{}, info))
 

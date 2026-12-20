@@ -34,6 +34,9 @@ type Store interface {
 	// DeleteMaintenanceEndedBefore deletes maintenance windows that ended
 	// before cutoff (ADR-0016).
 	DeleteMaintenanceEndedBefore(ctx context.Context, cutoff time.Time, limit int) (int, error)
+	// DeleteAuditEventsBefore deletes audit events older than cutoff
+	// (ADR-0020).
+	DeleteAuditEventsBefore(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
 
 // Pruner deletes probe results and settled notifications past their
@@ -68,7 +71,7 @@ func NewPruner(store Store, config Config, logger *slog.Logger, metrics *Metrics
 // progress at shutdown is cancelled and rolled back; nothing is lost, the
 // rows are deleted next time.
 func (p *Pruner) Run(ctx context.Context) {
-	if p.config.ProbeResults == 0 && p.config.Notifications == 0 {
+	if p.config.ProbeResults == 0 && p.config.Notifications == 0 && p.config.AuditLog == 0 {
 		p.logger.InfoContext(ctx, "retention disabled: data is kept forever")
 		return
 	}
@@ -115,6 +118,7 @@ func (p *Pruner) prune(ctx context.Context) error {
 		{name: TableLocations, retention: domain.LocationExpiry, delete: p.store.DeleteLocationsInactiveSince},
 		{name: TableDailyChecks, retention: domain.DailyChecksExpiry, delete: p.store.DeleteDailyChecksBefore},
 		{name: TableMaintenance, retention: domain.MaintenanceExpiry, delete: p.store.DeleteMaintenanceEndedBefore},
+		{name: TableAuditEvents, retention: p.config.AuditLog, delete: p.store.DeleteAuditEventsBefore},
 	} {
 		if t.retention == 0 {
 			continue

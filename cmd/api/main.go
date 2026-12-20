@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/otel"
 
 	"github.com/askii12/api-observatory/internal/config"
@@ -140,7 +141,7 @@ func run() error {
 		otel.GetTracerProvider(),
 		httptransport.RequestLogger(
 			logger,
-			httptransport.Instrument(httpMetrics, newRouter(db, summarizer, cfg.Notify, rateLimiter)),
+			httptransport.Instrument(httpMetrics, newRouter(db, summarizer, cfg.Notify, rateLimiter, registry)),
 		),
 	)
 
@@ -185,6 +186,7 @@ func newRouter(
 	summarizer domain.IncidentSummarizer,
 	notifyConfig config.Notify,
 	limits *httptransport.RateLimiter,
+	registerer prometheus.Registerer,
 ) http.Handler {
 	// Initialize repositories.
 	monitorRepo := postgres.NewMonitorRepository(db)
@@ -195,9 +197,12 @@ func newRouter(
 	apiKeyRepo := postgres.NewAPIKeyRepository(db)
 	sloRepo := postgres.NewSLORepository(db)
 	maintenanceRepo := postgres.NewMaintenanceRepository(db)
+	auditRepo := postgres.NewAuditRepository(db)
 
 	// Initialize handlers.
-	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
+	// Records configuration changes (ADR-0020).
+	auditor := httptransport.NewAuditor(auditRepo, registerer)
+	monitorHandler := httptransport.NewMonitorHandler(monitorRepo, auditor)
 	probeResultHandler := httptransport.NewProbeResultHandler(
 		monitorRepo,
 		probeResultRepo,
@@ -223,9 +228,11 @@ func newRouter(
 				DashboardURL: notifyConfig.DashboardURL,
 			}),
 		),
+		auditor,
 	)
-	maintenanceHandler := httptransport.NewMaintenanceHandler(maintenanceRepo)
-	apiKeyHandler := httptransport.NewAPIKeyHandler(apiKeyRepo)
+	maintenanceHandler := httptransport.NewMaintenanceHandler(maintenanceRepo, auditor)
+	apiKeyHandler := httptransport.NewAPIKeyHandler(apiKeyRepo, auditor)
+	auditHandler := httptransport.NewAuditHandler(auditRepo)
 	healthHandler := httptransport.NewHealthHandler(db)
 	authn := httptransport.NewAuthenticator(apiKeyRepo, limits)
 
@@ -275,6 +282,7 @@ func newRouter(
 	route("GET /api/v1/api-keys", admin, apiKeyHandler.List)
 	route("POST /api/v1/api-keys", admin, apiKeyHandler.Create)
 	route("DELETE /api/v1/api-keys/{id}", admin, apiKeyHandler.Delete)
+	route("GET /api/v1/audit-events", admin, auditHandler.List)
 
 	return mux
 }

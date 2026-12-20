@@ -1,4 +1,6 @@
 import type {
+  AuditEvent,
+  AuditTargetType,
   Analytics,
   ChannelInput,
   ChannelTestResult,
@@ -133,6 +135,13 @@ export class ApiClient {
 
   deleteChannel(id: string) {
     return this.request<void>("DELETE", `/api/v1/notification-channels/${encodeURIComponent(id)}`);
+  }
+
+  // The audit log (ADR-0020), admin only.
+  listAuditEvents(query: { targetType?: AuditTargetType; limit: number; offset: number }, signal?: AbortSignal) {
+    const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) });
+    if (query.targetType) params.set("target_type", query.targetType);
+    return this.get<Page<AuditEvent>>(`/api/v1/audit-events?${params}`, signal);
   }
 
   // Maintenance windows (ADR-0016): reads for viewers, changes for admins.

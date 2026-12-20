@@ -12,6 +12,7 @@ import (
 type NotificationChannelHandler struct {
 	repo   domain.NotificationChannelRepository
 	tester ChannelTester
+	audit  *Auditor
 }
 
 // ChannelTester sends a test event to a channel (notify.ChannelTester).
@@ -22,8 +23,9 @@ type ChannelTester interface {
 func NewNotificationChannelHandler(
 	repo domain.NotificationChannelRepository,
 	tester ChannelTester,
+	audit *Auditor,
 ) *NotificationChannelHandler {
-	return &NotificationChannelHandler{repo: repo, tester: tester}
+	return &NotificationChannelHandler{repo: repo, tester: tester, audit: audit}
 }
 
 // channelRequest is the body of both POST and PUT. type defaults to webhook
@@ -111,6 +113,7 @@ func (h *NotificationChannelHandler) Create(w http.ResponseWriter, r *http.Reque
 		writeInternalError(w, r, "failed to create notification channel", err)
 		return
 	}
+	h.audit.created(r, domain.AuditTargetNotificationChannel, channel.ID, channel.Name)
 
 	writeJSON(w, http.StatusCreated, channel)
 }
@@ -171,6 +174,12 @@ func (h *NotificationChannelHandler) Update(w http.ResponseWriter, r *http.Reque
 	if h.writeRepoError(w, r, h.repo.Update(r.Context(), channel), "failed to update notification channel") {
 		return
 	}
+	// The secret is never returned, so a new one is listed by hand.
+	var extra []string
+	if channel.Secret != "" {
+		extra = append(extra, "secret")
+	}
+	h.audit.updated(r, domain.AuditTargetNotificationChannel, id, channel.Name, current, channel, extra...)
 
 	writeJSON(w, http.StatusOK, channel)
 }
@@ -181,9 +190,15 @@ func (h *NotificationChannelHandler) Delete(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// Read first: the audit log keeps the name of what was deleted.
+	current, err := h.repo.GetByID(r.Context(), id)
+	if h.writeRepoError(w, r, err, "failed to get notification channel") {
+		return
+	}
 	if h.writeRepoError(w, r, h.repo.Delete(r.Context(), id), "failed to delete notification channel") {
 		return
 	}
+	h.audit.deleted(r, domain.AuditTargetNotificationChannel, id, current.Name)
 
 	w.WriteHeader(http.StatusNoContent)
 }

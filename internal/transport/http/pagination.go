@@ -1,7 +1,7 @@
 package httptransport
 
 import (
-	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 )
@@ -14,13 +14,18 @@ const (
 // parsePagination reads the limit (1–100, default 20) and offset (default 0)
 // query parameters. The error message is meant for the client.
 func parsePagination(r *http.Request) (limit, offset int, err error) {
-	limit, offset = defaultPageLimit, 0
+	return parsePage(r, defaultPageLimit, maxPageLimit)
+}
+
+// parsePage is parsePagination with its own default and maximum limit.
+func parsePage(r *http.Request, defaultLimit, maxLimit int) (limit, offset int, err error) {
+	limit, offset = defaultLimit, 0
 	query := r.URL.Query()
 
 	if value := query.Get("limit"); value != "" {
 		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed < 1 || parsed > maxPageLimit {
-			return 0, 0, errors.New("limit must be between 1 and 100")
+		if err != nil || parsed < 1 || parsed > maxLimit {
+			return 0, 0, fmt.Errorf("limit must be between 1 and %d", maxLimit)
 		}
 		limit = parsed
 	}
@@ -28,7 +33,7 @@ func parsePagination(r *http.Request) (limit, offset int, err error) {
 	if value := query.Get("offset"); value != "" {
 		parsed, err := strconv.Atoi(value)
 		if err != nil || parsed < 0 {
-			return 0, 0, errors.New("offset must be a non-negative integer")
+			return 0, 0, fmt.Errorf("offset must be a non-negative integer")
 		}
 		offset = parsed
 	}

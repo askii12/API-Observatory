@@ -75,7 +75,7 @@ func newChannelServer(repo *mockChannelRepository) http.Handler {
 }
 
 func newChannelServerWithTester(repo *mockChannelRepository, tester ChannelTester) http.Handler {
-	handler := NewNotificationChannelHandler(repo, tester)
+	handler := NewNotificationChannelHandler(repo, tester, nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/notification-channels", handler.List)
 	mux.HandleFunc("POST /api/v1/notification-channels", handler.Create)

@@ -14,11 +14,13 @@ import (
 )
 
 type MonitorHandler struct {
-	repo domain.MonitorRepository
+	repo  domain.MonitorRepository
+	audit *Auditor
 }
 
-func NewMonitorHandler(repo domain.MonitorRepository) *MonitorHandler {
-	return &MonitorHandler{repo: repo}
+// NewMonitorHandler records changes with audit; nil records nothing.
+func NewMonitorHandler(repo domain.MonitorRepository, audit *Auditor) *MonitorHandler {
+	return &MonitorHandler{repo: repo, audit: audit}
 }
 
 type createMonitorRequest struct {
@@ -326,6 +328,7 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "failed to create monitor", err)
 		return
 	}
+	h.audit.created(r, domain.AuditTargetMonitor, monitor.ID, monitor.Name)
 
 	writeJSON(w, http.StatusCreated, monitor)
 }
@@ -391,27 +394,26 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Enabled:         *req.Enabled,
 	}
 
-	// Omitted alert fields and SLO target keep their current values.
-	if !req.alertFields.complete() || !req.SLOTarget.Set || !req.publicFields.complete() || !req.assertionFields.complete() {
-		current, err := h.repo.GetByID(r.Context(), id)
-		if errors.Is(err, domain.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "monitor not found")
-			return
-		}
-		if err != nil {
-			writeInternalError(w, r, "failed to get monitor", err)
-			return
-		}
-		monitor.AlertsEnabled = current.AlertsEnabled
-		monitor.FailureThreshold = current.FailureThreshold
-		monitor.RecoveryThreshold = current.RecoveryThreshold
-		monitor.TLSExpiryDays = current.TLSExpiryDays
-		monitor.SLOTarget = current.SLOTarget
-		monitor.Public = current.Public
-		monitor.PublicName = current.PublicName
-		monitor.ExpectedStatusCodes = current.ExpectedStatusCodes
-		monitor.BodyContains = current.BodyContains
+	// The current monitor: omitted alert fields, SLO target, public fields
+	// and assertions keep their values, and the audit log compares with it.
+	current, err := h.repo.GetByID(r.Context(), id)
+	if errors.Is(err, domain.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "monitor not found")
+		return
 	}
+	if err != nil {
+		writeInternalError(w, r, "failed to get monitor", err)
+		return
+	}
+	monitor.AlertsEnabled = current.AlertsEnabled
+	monitor.FailureThreshold = current.FailureThreshold
+	monitor.RecoveryThreshold = current.RecoveryThreshold
+	monitor.TLSExpiryDays = current.TLSExpiryDays
+	monitor.SLOTarget = current.SLOTarget
+	monitor.Public = current.Public
+	monitor.PublicName = current.PublicName
+	monitor.ExpectedStatusCodes = current.ExpectedStatusCodes
+	monitor.BodyContains = current.BodyContains
 	req.alertFields.apply(monitor)
 	if req.SLOTarget.Set {
 		monitor.SLOTarget = req.SLOTarget.Value
@@ -423,7 +425,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.repo.Update(r.Context(), monitor)
+	err = h.repo.Update(r.Context(), monitor)
 
 	if errors.Is(err, domain.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")
@@ -433,6 +435,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "failed to update monitor", err)
 		return
 	}
+	h.audit.updated(r, domain.AuditTargetMonitor, id, monitor.Name, current, monitor)
 
 	writeJSON(w, http.StatusOK, monitor)
 }
@@ -445,7 +448,11 @@ func (h *MonitorHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.repo.Delete(r.Context(), id)
+	// Read first: the audit log keeps the name of what was deleted.
+	current, err := h.repo.GetByID(r.Context(), id)
+	if err == nil {
+		err = h.repo.Delete(r.Context(), id)
+	}
 
 	if errors.Is(err, domain.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")
@@ -455,6 +462,7 @@ func (h *MonitorHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "failed to delete monitor", err)
 		return
 	}
+	h.audit.deleted(r, domain.AuditTargetMonitor, id, current.Name)
 
 	w.WriteHeader(http.StatusNoContent)
 }

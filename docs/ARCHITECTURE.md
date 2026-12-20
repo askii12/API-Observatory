@@ -69,6 +69,7 @@ flowchart LR
 - `maintenance_windows`, `maintenance_window_monitors`: planned maintenance, one-off, with the monitors it covers (ADR-0016). The title is public when a window covers a public monitor.
 - `notification_channels`: where notifications go, of type `webhook`, `slack` or `email`; every enabled channel receives every incident (ADR-0004, ADR-0014). Checks tie the fields to the type: a URL for webhook and Slack, 1–10 recipients for email, a signing secret for webhooks only, stored but never returned by the API. The type cannot change.
 - `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker. Sent and failed rows are deleted after `RETENTION_NOTIFICATIONS` (30 days); incidents are kept.
+- `audit_events`: the audit log (ADR-0020). One row per successful change of a monitor, notification channel, maintenance window or API key: the key and its name, the action, the target and its name, and the names of the fields an update changed, never their values. Written by the API after the change, outside its transaction, and by `api create-key`. No foreign keys, so events outlive what they name. Deleted after `RETENTION_AUDIT_LOG` (365 days).
 - `api_keys`: API keys with their role (`admin` or `viewer`), stored as SHA-256 hashes; the key itself is shown once, when created (ADR-0006).
 
 ### Redis (deferred)
@@ -167,6 +168,7 @@ API (`:9101`): `/metrics` and `/healthz` (liveness, same as the public `/healthz
 | `observatory_http_requests_in_flight` | gauge | Requests being served |
 | `observatory_http_rate_limited_total` | counter | Requests refused with `429`, by `scope`: `key`, `ip` or `auth` (ADR-0015) |
 | `observatory_api_incident_summaries_total{result}` | counter | AI incident summaries (ADR-0012): `completed`, `refused` or `error`; only with `AI_SUMMARIES_ENABLED` |
+| `observatory_api_audit_write_failures_total` | counter | Changes made whose audit event could not be written (ADR-0020); the change stands, so any increase is a gap in the audit log |
 | `observatory_api_incident_summary_tokens_total{type}` | counter | Claude API tokens they used: `input` or `output` |
 
 `route` is the ServeMux pattern (`GET /api/v1/monitors/{id}`), never the raw path. Paths that match no route are labelled `unmatched` and unknown methods `other`, so clients cannot create new time series.
@@ -199,7 +201,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_notifications_pending` | gauge | Notifications not yet sent or given up, including those waiting for a retry |
 | `observatory_notifications_overdue_seconds` | gauge | How long the most overdue pending notification has been due; grows when delivery stalls |
 | `observatory_alerting_state_errors_total` | counter | Scrapes in which the three gauges above could not be read |
-| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results`, `notifications`, `monitor_locations` (inactive locations), `monitor_daily_checks` or `maintenance_windows` |
+| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results`, `notifications`, `monitor_locations` (inactive locations), `monitor_daily_checks`, `maintenance_windows` or `audit_events` |
 | `observatory_retention_runs_total{result}` | counter | Pruning rounds: `completed`, `skipped` (another worker holds the lock) or `error` |
 | `observatory_retention_last_success_timestamp_seconds` | gauge | This worker's last completed round; with several workers only the lock holder advances it, so alert on `max()` |
 

@@ -3,6 +3,7 @@ package httptransport
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/askii12/api-observatory/internal/domain"
@@ -10,12 +11,14 @@ import (
 
 // MaintenanceHandler serves /api/v1/maintenance-windows (ADR-0016).
 type MaintenanceHandler struct {
-	repo domain.MaintenanceRepository
-	now  func() time.Time
+	repo  domain.MaintenanceRepository
+	audit *Auditor
+	now   func() time.Time
 }
 
-func NewMaintenanceHandler(repo domain.MaintenanceRepository) *MaintenanceHandler {
-	return &MaintenanceHandler{repo: repo, now: time.Now}
+// NewMaintenanceHandler records changes with audit; nil records nothing.
+func NewMaintenanceHandler(repo domain.MaintenanceRepository, audit *Auditor) *MaintenanceHandler {
+	return &MaintenanceHandler{repo: repo, audit: audit, now: time.Now}
 }
 
 // maintenanceRequest is the body of both POST and PUT: every field is
@@ -70,6 +73,7 @@ func (h *MaintenanceHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if h.writeRepoError(w, r, h.repo.Create(r.Context(), window), "failed to create maintenance window") {
 		return
 	}
+	h.audit.created(r, domain.AuditTargetMaintenanceWindow, window.ID, window.Title)
 	window.State = window.StateAt(now)
 	writeJSON(w, http.StatusCreated, window)
 }
@@ -156,6 +160,10 @@ func (h *MaintenanceHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if h.writeRepoError(w, r, h.repo.Update(r.Context(), window), "failed to update maintenance window") {
 		return
 	}
+	// Monitor IDs are a set: the stored ones come back sorted.
+	after := *window
+	after.MonitorIDs = slices.Sorted(slices.Values(window.MonitorIDs))
+	h.audit.updated(r, domain.AuditTargetMaintenanceWindow, id, window.Title, current, &after)
 	window.State = window.StateAt(now)
 	writeJSON(w, http.StatusOK, window)
 }
@@ -165,9 +173,15 @@ func (h *MaintenanceHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Read first: the audit log keeps the title of what was deleted.
+	current, err := h.repo.GetByID(r.Context(), id)
+	if h.writeRepoError(w, r, err, "failed to get maintenance window") {
+		return
+	}
 	if h.writeRepoError(w, r, h.repo.Delete(r.Context(), id), "failed to delete maintenance window") {
 		return
 	}
+	h.audit.deleted(r, domain.AuditTargetMaintenanceWindow, id, current.Title)
 	w.WriteHeader(http.StatusNoContent)
 }
 

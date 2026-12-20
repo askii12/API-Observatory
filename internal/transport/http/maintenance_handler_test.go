@@ -71,7 +71,7 @@ func (f *fakeMaintenanceRepo) Delete(_ context.Context, id string) error {
 }
 
 func newTestMaintenanceHandler(repo *fakeMaintenanceRepo) *MaintenanceHandler {
-	h := NewMaintenanceHandler(repo)
+	h := NewMaintenanceHandler(repo, nil)
 	h.now = func() time.Time { return maintenanceNow }
 	return h
 }

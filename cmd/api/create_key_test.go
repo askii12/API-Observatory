@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -22,11 +23,23 @@ func (r *recordingKeyRepo) Create(_ context.Context, key *domain.APIKey, hash st
 	return nil
 }
 
+type recordingAuditRepo struct {
+	domain.AuditRepository
+	events []domain.AuditEvent
+	err    error
+}
+
+func (r *recordingAuditRepo) Record(_ context.Context, event *domain.AuditEvent) error {
+	r.events = append(r.events, *event)
+	return r.err
+}
+
 func TestCreateKey(t *testing.T) {
 	repo := &recordingKeyRepo{}
+	audit := &recordingAuditRepo{}
 	var stdout, stderr bytes.Buffer
 
-	if err := createKey(t.Context(), repo, []string{"-name", "ops", "-role", "admin"}, &stdout, &stderr); err != nil {
+	if err := createKey(t.Context(), repo, audit, []string{"-name", "ops", "-role", "admin"}, &stdout, &stderr); err != nil {
 		t.Fatalf("createKey() error = %v", err)
 	}
 
@@ -40,6 +53,13 @@ func TestCreateKey(t *testing.T) {
 	if strings.Contains(stderr.String(), secret) || !strings.Contains(stderr.String(), repo.key.ID) {
 		t.Errorf("stderr = %q; want the ID without the key", stderr.String())
 	}
+	if len(audit.events) != 1 {
+		t.Fatalf("audit events = %+v, want one", audit.events)
+	}
+	if e := audit.events[0]; e.Actor != domain.AuditActorCLI || e.ActorKeyID != nil || e.RequestID != nil ||
+		e.Action != "api_key.create" || e.TargetID != repo.key.ID || e.TargetName != "ops" {
+		t.Errorf("audit event = %+v", e)
+	}
 }
 
 func TestCreateKeyRejectsInvalidFlags(t *testing.T) {
@@ -52,8 +72,24 @@ func TestCreateKeyRejectsInvalidFlags(t *testing.T) {
 	} {
 		repo := &recordingKeyRepo{}
 		var out bytes.Buffer
-		if err := createKey(t.Context(), repo, args, &out, &out); err == nil || repo.hash != "" {
+		if err := createKey(t.Context(), repo, &recordingAuditRepo{}, args, &out, &out); err == nil || repo.hash != "" {
 			t.Errorf("args %q: error = %v, stored %v; want an error and nothing stored", args, err, repo.hash != "")
 		}
+	}
+}
+
+func TestCreateKeyAuditFailureIsAWarning(t *testing.T) {
+	repo := &recordingKeyRepo{}
+	audit := &recordingAuditRepo{err: errors.New("database is down")}
+	var stdout, stderr bytes.Buffer
+
+	if err := createKey(t.Context(), repo, audit, []string{"-name", "ops"}, &stdout, &stderr); err != nil {
+		t.Fatalf("createKey() error = %v; the key exists, so it must still succeed", err)
+	}
+	if !auth.LooksLikeKey(strings.TrimSpace(stdout.String())) {
+		t.Errorf("stdout = %q, want the key", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "not recorded in the audit log") {
+		t.Errorf("stderr = %q, want a warning", stderr.String())
 	}
 }

@@ -11,6 +11,9 @@ const (
 	// DefaultRetention applies to probe results and settled notifications.
 	DefaultRetention = 30 * 24 * time.Hour
 
+	// DefaultAuditRetention applies to the audit log (ADR-0020).
+	DefaultAuditRetention = 365 * 24 * time.Hour
+
 	// MinProbeResultRetention is the analytics window: analytics over the
 	// last 7 days needs 7 days of results.
 	MinProbeResultRetention = 7 * 24 * time.Hour
@@ -20,10 +23,11 @@ const (
 type Config struct {
 	ProbeResults  time.Duration
 	Notifications time.Duration
+	AuditLog      time.Duration
 }
 
 func DefaultConfig() Config {
-	return Config{ProbeResults: DefaultRetention, Notifications: DefaultRetention}
+	return Config{ProbeResults: DefaultRetention, Notifications: DefaultRetention, AuditLog: DefaultAuditRetention}
 }
 
 func (c Config) Validate() error {
@@ -36,6 +40,9 @@ func (c Config) Validate() error {
 	}
 	if c.Notifications < 0 {
 		errs = append(errs, errors.New("notification retention must not be negative"))
+	}
+	if c.AuditLog < 0 {
+		errs = append(errs, errors.New("audit log retention must not be negative"))
 	}
 	return errors.Join(errs...)
 }

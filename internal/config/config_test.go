@@ -377,11 +377,14 @@ func TestLoadWorkerRetention(t *testing.T) {
 	tests := []struct {
 		name          string
 		results, notf string
+		audit         string
 		want          retention.Config
 		wantErr       string
 	}{
-		{name: "custom", results: "168h", notf: "48h", want: retention.Config{ProbeResults: 168 * time.Hour, Notifications: 48 * time.Hour}},
-		{name: "keep forever", results: "0", notf: "0", want: retention.Config{}},
+		{name: "custom", results: "168h", notf: "48h", audit: "720h", want: retention.Config{ProbeResults: 168 * time.Hour, Notifications: 48 * time.Hour, AuditLog: 720 * time.Hour}},
+		{name: "defaults", want: retention.DefaultConfig()},
+		{name: "keep forever", results: "0", notf: "0", audit: "0", want: retention.Config{}},
+		{name: "negative audit", audit: "-1h", wantErr: "RETENTION_AUDIT_LOG"},
 		{name: "shorter than analytics", results: "24h", wantErr: "analytics window"},
 		{name: "negative", notf: "-1h", wantErr: "RETENTION_NOTIFICATIONS"},
 		{name: "not a duration", results: "30d", wantErr: "RETENTION_PROBE_RESULTS"},
@@ -393,6 +396,7 @@ func TestLoadWorkerRetention(t *testing.T) {
 				"DATABASE_URL":            testDSN,
 				"RETENTION_PROBE_RESULTS": tt.results,
 				"RETENTION_NOTIFICATIONS": tt.notf,
+				"RETENTION_AUDIT_LOG":     tt.audit,
 			}), "host-42")
 
 			if tt.wantErr != "" {

@@ -33,7 +33,7 @@ The dev server proxies `/api` and `/healthz` to the API on the host (`http://hos
 
 Forms check fields with the API's own limits, no stricter, and count names and secrets in UTF-8 bytes as the API does (Go's `len`): the API answers any invalid field with one generic message, so the form names the field itself. Edits always send every field, so a `PUT` never relies on server defaults; pausing sends the monitor unchanged except `enabled`.
 
-Channel secrets are write-only: the form can generate one (32 random bytes, hex) to copy to the receiver, and leaving it empty on edit keeps the current secret. The Channels page is shown to admins only; channel reads are admin-only in the API too, since webhook URLs often hold tokens.
+Channel secrets are write-only: the form can generate one (32 random bytes, hex) to copy to the receiver, and leaving it empty on edit keeps the current secret. The Channels page is shown to admins only; channel reads are admin-only in the API too, since webhook URLs often hold tokens. So is `/audit`, the audit log (ADR-0020): who changed what and when, with the names of changed fields, filtered by target type, 50 events a page; targets that still exist are linked.
 
 Runtime dependencies are only `react`, `react-dom` and `react-router`; keep it that way unless a feature clearly needs more.
 

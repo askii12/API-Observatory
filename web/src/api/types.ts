@@ -280,3 +280,23 @@ export interface MaintenanceInput {
   ends_at: string;
   monitor_ids: string[];
 }
+
+// Audit log (ADR-0020): who changed what, by field name, never values.
+export type AuditTargetType = "monitor" | "notification_channel" | "maintenance_window" | "api_key";
+
+export interface AuditEvent {
+  id: string;
+  occurred_at: string;
+  actor: "api_key" | "cli";
+  // The key that made the change and its name then; null for the CLI.
+  actor_key_id: string | null;
+  actor_key_name: string | null;
+  // Such as "monitor.update".
+  action: string;
+  target_type: AuditTargetType;
+  target_id: string;
+  target_name: string;
+  // Names of the fields an update changed; empty otherwise.
+  fields: string[];
+  request_id: string | null;
+}

@@ -134,7 +134,7 @@ func (m *mockMonitorRepository) Release(
 }
 
 func newTestServer(repo domain.MonitorRepository) http.Handler {
-	handler := NewMonitorHandler(repo)
+	handler := NewMonitorHandler(repo, nil)
 
 	mux := http.NewServeMux()
 

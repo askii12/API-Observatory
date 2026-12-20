@@ -14,7 +14,7 @@ import (
 
 func TestCreateAPIKey(t *testing.T) {
 	repo := &fakeKeyRepo{}
-	h := NewAPIKeyHandler(repo)
+	h := NewAPIKeyHandler(repo, nil)
 
 	rec := httptest.NewRecorder()
 	h.Create(rec, httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(`{"name":" ci ","role":"viewer"}`)))
@@ -54,7 +54,7 @@ func TestCreateAPIKeyValidation(t *testing.T) {
 	} {
 		repo := &fakeKeyRepo{}
 		rec := httptest.NewRecorder()
-		NewAPIKeyHandler(repo).Create(rec, httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(body)))
+		NewAPIKeyHandler(repo, nil).Create(rec, httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(body)))
 		if rec.Code != http.StatusBadRequest || len(repo.created) != 0 {
 			t.Errorf("body %s: status = %d, created %d; want 400 and nothing created", body, rec.Code, len(repo.created))
 		}
@@ -63,7 +63,7 @@ func TestCreateAPIKeyValidation(t *testing.T) {
 
 func TestListAPIKeysHasNoSecrets(t *testing.T) {
 	repo := &fakeKeyRepo{}
-	h := NewAPIKeyHandler(repo)
+	h := NewAPIKeyHandler(repo, nil)
 	created := httptest.NewRecorder()
 	h.Create(created, httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(`{"name":"ci","role":"admin"}`)))
 	var withKey struct{ Key string }
@@ -98,7 +98,7 @@ func TestDeleteAPIKey(t *testing.T) {
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/api-keys/"+tt.id, nil)
 			req.SetPathValue("id", tt.id)
 			rec := httptest.NewRecorder()
-			NewAPIKeyHandler(repo).Delete(rec, req)
+			NewAPIKeyHandler(repo, nil).Delete(rec, req)
 
 			if rec.Code != tt.wantStatus {
 				t.Errorf("status = %d, want %d; body %s", rec.Code, tt.wantStatus, rec.Body)

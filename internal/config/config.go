@@ -182,6 +182,7 @@ func LoadWorker(
 		Retention: retention.Config{
 			ProbeResults:  l.retention("RETENTION_PROBE_RESULTS", retention.DefaultRetention),
 			Notifications: l.retention("RETENTION_NOTIFICATIONS", retention.DefaultRetention),
+			AuditLog:      l.retention("RETENTION_AUDIT_LOG", retention.DefaultAuditRetention),
 		},
 		Notify: l.notify(),
 	}

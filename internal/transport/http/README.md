@@ -158,6 +158,14 @@ Maintenance windows (ADR-0016): while one covers a monitor, no incident opens fo
 
 The body of POST and PUT has `title` (1–100 characters, public on the status page for windows covering a public monitor), `starts_at`, `ends_at` (RFC 3339, stored in UTC) and `monitor_ids` (1–1000 existing monitors). A window is at most 7 days long; it may already have started but not ended. An ended window cannot change (`409 Conflict`); to end one early, set `ends_at` to now or delete it. Responses add `id`, `state` (`upcoming`, `active` or `ended`, computed when read), `created_at` and `updated_at`.
 
+## Audit log
+
+| Method | Endpoint | Role | Description |
+|---|---|---|---|
+| GET | `/api/v1/audit-events` | admin | List configuration changes, newest first; `target_type`, `target_id`, `actor_key_id`, `action`, `since`, `until` (RFC 3339), `limit` (1–200, default 50), `offset` |
+
+The monitor, notification channel, maintenance window and API key handlers record each successful create, update and delete through `Auditor` (ADR-0020): the action, the key and its name, the target and its name, and for updates the names of the fields whose API representation changed (server-set timestamps and computed fields left out; a channel's `secret` when a new one was given). Values are never recorded. A delete reads the target first, for its name. The event is written after the change with its own 5 s deadline, not the request's; a failed write is logged and counted in `observatory_api_audit_write_failures_total`, and the response is unchanged. Refused requests are not recorded.
+
 ## Health endpoints
 
 | Method | Endpoint | Description |

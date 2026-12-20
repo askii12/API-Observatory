@@ -44,10 +44,19 @@ func runCreateKey(args []string) error {
 		return fmt.Errorf("run database migrations: %w", err)
 	}
 
-	return createKey(ctx, postgres.NewAPIKeyRepository(db), args, os.Stdout, os.Stderr)
+	return createKey(ctx, postgres.NewAPIKeyRepository(db), postgres.NewAuditRepository(db), args, os.Stdout, os.Stderr)
 }
 
-func createKey(ctx context.Context, repo domain.APIKeyRepository, args []string, stdout, stderr io.Writer) error {
+// createKey records the key in the audit log with the CLI as the actor
+// (ADR-0020). If that fails the key still exists and is printed: it is shown
+// only once, so the failure is a warning.
+func createKey(
+	ctx context.Context,
+	repo domain.APIKeyRepository,
+	audit domain.AuditRepository,
+	args []string,
+	stdout, stderr io.Writer,
+) error {
 	flags := flag.NewFlagSet("create-key", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	name := flags.String("name", "", "name to identify the key, e.g. ops or ci (required)")
@@ -71,6 +80,18 @@ func createKey(ctx context.Context, repo domain.APIKeyRepository, args []string,
 	key := domain.APIKey{Name: keyName, Role: keyRole, Prefix: prefix}
 	if err := repo.Create(ctx, &key, hash); err != nil {
 		return err
+	}
+
+	event := domain.AuditEvent{
+		OccurredAt: time.Now().UTC(),
+		Actor:      domain.AuditActorCLI,
+		Action:     domain.AuditAction(domain.AuditTargetAPIKey, domain.AuditCreate),
+		TargetType: domain.AuditTargetAPIKey,
+		TargetID:   key.ID,
+		TargetName: key.Name,
+	}
+	if err := audit.Record(ctx, &event); err != nil {
+		fmt.Fprintf(stderr, "Warning: the key was created but not recorded in the audit log: %v\n", err)
 	}
 
 	// The key alone on stdout, so scripts can capture it; the rest on stderr.
