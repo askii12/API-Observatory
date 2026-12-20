@@ -21,6 +21,8 @@ function monitor(id: string, name: string, enabled = true): Monitor {
     body_contains: null,
     method: "GET",
     headers: [],
+    tags: [],
+    status_group: null,
     slo_target: null,
     public: false,
     public_name: null,
@@ -50,6 +52,33 @@ const routes = {
 };
 
 describe("App", () => {
+  it("filters monitors by tag through the URL", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const user = userEvent.setup();
+    const tagged = [{ ...monitor("m1", "alpha"), tags: ["env:prod", "team:payments"] }, { ...monitor("m2", "beta"), tags: ["env:prod"] }];
+    const fetchFn = fakeFetch({
+      ...routes,
+      "/api/v1/monitors": (url: URL) => {
+        const want = url.searchParams.getAll("tag");
+        return { status: 200, body: tagged.filter((m) => want.every((tag) => m.tags.includes(tag))) };
+      },
+    });
+    renderApp(<App />, fetchFn, "/?tag=env:prod");
+
+    expect(await screen.findByRole("link", { name: "beta" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove env:prod from the filter" })).toBeInTheDocument();
+
+    // Clicking a tag narrows the filter; every tag must match.
+    await user.click(screen.getByRole("button", { name: "team:payments" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "beta" })).not.toBeInTheDocument());
+    expect(screen.getByRole("link", { name: "alpha" })).toBeInTheDocument();
+    const last = fetchFn.calls.filter((c) => c.url.pathname === "/api/v1/monitors").at(-1)!;
+    expect(last.url.searchParams.getAll("tag")).toEqual(["env:prod", "team:payments"]);
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(await screen.findByRole("link", { name: "beta" })).toBeInTheDocument();
+  });
+
   it("signs in with a key and lists monitors, problems first", async () => {
     const user = userEvent.setup();
     renderApp(<App />, fakeFetch(routes));

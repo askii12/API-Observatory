@@ -58,6 +58,8 @@ function monitor(id: string, name: string): Monitor {
     body_contains: null,
     method: "GET",
     headers: [],
+    tags: [],
+    status_group: null,
     slo_target: null,
     public: false,
     public_name: null,

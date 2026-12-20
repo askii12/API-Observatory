@@ -141,9 +141,22 @@ paths:
     get:
       tags: [Monitors]
       summary: List monitors
-      description: Returns all monitors. Not paginated yet.
+      description: |
+        Returns all monitors, newest first. Not paginated yet. With `tag`,
+        only the monitors that have every given tag (ADR-0022).
       operationId: listMonitors
       x-required-role: viewer
+      parameters:
+        - name: tag
+          in: query
+          description: A tag the monitors must have; repeat for several (all must match).
+          schema:
+            type: array
+            maxItems: 10
+            items:
+              $ref: "#/components/schemas/Tag"
+          style: form
+          explode: true
       responses:
         "200":
           description: All monitors; an empty array when there are none.
@@ -156,6 +169,17 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Monitor"
+        "400":
+          description: "`invalid tag` or `too many tag filters` (more than 10)."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid tag
         "401":
           $ref: "#/components/responses/Unauthorized"
         "429":
@@ -206,6 +230,35 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/monitor-tags:
+    get:
+      tags: [Monitors]
+      summary: List tags in use
+      description: |
+        The tags at least one monitor has, by tag, with how many monitors
+        have each (ADR-0022). Tags exist only on monitors: there is nothing
+        to create or delete.
+      operationId: listMonitorTags
+      x-required-role: viewer
+      responses:
+        "200":
+          description: The tags in use; an empty array when there are none.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TagCount"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
@@ -1638,6 +1691,8 @@ components:
         - body_contains
         - method
         - headers
+        - tags
+        - status_group
         - slo_target
         - public
         - public_name
@@ -1683,6 +1738,10 @@ components:
           items:
             $ref: "#/components/schemas/RequestHeaderName"
           description: The headers each check sends, by name only; values are never returned (ADR-0021).
+        tags:
+          $ref: "#/components/schemas/Tags"
+        status_group:
+          $ref: "#/components/schemas/StatusGroup"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1738,6 +1797,10 @@ components:
             $ref: "#/components/schemas/RequestHeaderInput"
           default: []
           description: The headers each check sends; every entry needs a value.
+        tags:
+          $ref: "#/components/schemas/Tags"
+        status_group:
+          $ref: "#/components/schemas/StatusGroup"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1806,6 +1869,58 @@ components:
             all. An entry without `value` keeps the stored value of the header
             with that name, so other headers' secrets need not be sent again;
             a name that is not stored needs a value.
+        tags:
+          type: [array, "null"]
+          maxItems: 10
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Tag"
+          description: Omitted keeps the current tags; [] or null removes all.
+        status_group:
+          allOf:
+            - $ref: "#/components/schemas/StatusGroup"
+          description: Omitted keeps the current value; null or blank clears it.
+
+    Tag:
+      type: string
+      minLength: 1
+      maxLength: 32
+      pattern: "^[a-z0-9][a-z0-9._:/-]*$"
+      description: |
+        An internal label (ADR-0022): lower-case ASCII letters, digits and
+        `-_.:/`, starting with a letter or digit. Never shown on the public
+        status page.
+      example: team:payments
+
+    Tags:
+      type: array
+      maxItems: 10
+      uniqueItems: true
+      items:
+        $ref: "#/components/schemas/Tag"
+      default: []
+      description: Labels for filtering the monitor list, returned sorted (ADR-0022).
+      example: [env:prod, team:payments]
+
+    StatusGroup:
+      type: [string, "null"]
+      maxLength: 60
+      description: |
+        The heading this monitor appears under on the public status page
+        (ADR-0022), trimmed; null or blank for none. Shown only while the
+        monitor is public.
+      example: API
+
+    TagCount:
+      type: object
+      required: [tag, monitors]
+      properties:
+        tag:
+          $ref: "#/components/schemas/Tag"
+        monitors:
+          type: integer
+          minimum: 1
+          description: How many monitors have this tag.
 
     RequestMethod:
       type: string
@@ -1952,11 +2067,17 @@ components:
 
     StatusMonitor:
       type: object
-      required: [name, status, uptime, days]
+      required: [name, group, status, uptime, days]
       properties:
         name:
           type: string
           description: "`public_name`, or `name` without one."
+        group:
+          type: [string, "null"]
+          description: |
+            The monitor's `status_group`, or null. Monitors are ordered by
+            group, ungrouped last, then by name, both case-insensitively
+            (ADR-0022); a page draws a heading where the group changes.
         status:
           type: string
           enum: [operational, down, paused, maintenance]

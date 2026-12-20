@@ -22,6 +22,8 @@ const monitor: Monitor = {
   body_contains: null,
   method: "GET",
   headers: [],
+  tags: [],
+  status_group: null,
   slo_target: 99.5,
   public: false,
   public_name: null,

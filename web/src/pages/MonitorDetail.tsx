@@ -135,6 +135,15 @@ export function MonitorDetail() {
       <p className="url">{monitor.url}</p>
       <Expectations codes={monitor.expected_status_codes} bodyContains={monitor.body_contains} />
       <RequestSummary method={monitor.method} headers={monitor.headers.map((h) => h.name)} />
+      {monitor.tags.length > 0 && (
+        <p className="tags">
+          {monitor.tags.map((tag) => (
+            <Link key={tag} className="tag" to={`/?${new URLSearchParams({ tag })}`}>
+              {tag}
+            </Link>
+          ))}
+        </p>
+      )}
       <p className="muted">
         Every {monitor.interval_seconds} s, timeout {monitor.timeout_ms} ms. Alerts{" "}
         {monitor.alerts_enabled

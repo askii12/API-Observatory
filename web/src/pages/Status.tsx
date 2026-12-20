@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
-import type { StatusDay, StatusPage as Page } from "../api/types";
+import type { StatusDay, StatusMonitor, StatusPage as Page } from "../api/types";
 import { useAuth } from "../auth";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { formatDateTime, formatDuration, formatPercent } from "../format";
@@ -93,26 +93,31 @@ export function StatusPage() {
           {page.monitors.length === 0 ? (
             <p className="muted">No services are listed yet.</p>
           ) : (
-            <ul className="status-monitors">
-              {page.monitors.map((monitor) => (
-                <li key={monitor.name}>
-                  <div className="status-row">
-                    <strong>{monitor.name}</strong>
-                    <span className={`state ${monitor.status}`}>{MONITOR[monitor.status]}</span>
-                  </div>
-                  <ol className="days" aria-label={`${monitor.name}, availability per day over 90 days`}>
-                    {monitor.days.map((day) => (
-                      <li key={day.date} className={dayClass(day)} title={dayLabel(day)} aria-label={dayLabel(day)} />
-                    ))}
-                  </ol>
-                  <div className="status-row muted">
-                    <span>90 days ago</span>
-                    <span>{ratio(monitor.uptime)} uptime</span>
-                    <span>Today</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            groupMonitors(page.monitors).map(({ group, monitors }, _index, groups) => (
+              <div key={group ?? ""} className="status-group">
+                {groups.length > 1 && <h3>{group ?? "Other services"}</h3>}
+                <ul className="status-monitors">
+                  {monitors.map((monitor) => (
+                    <li key={monitor.name}>
+                      <div className="status-row">
+                        <strong>{monitor.name}</strong>
+                        <span className={`state ${monitor.status}`}>{MONITOR[monitor.status]}</span>
+                      </div>
+                      <ol className="days" aria-label={`${monitor.name}, availability per day over 90 days`}>
+                        {monitor.days.map((day) => (
+                          <li key={day.date} className={dayClass(day)} title={dayLabel(day)} aria-label={dayLabel(day)} />
+                        ))}
+                      </ol>
+                      <div className="status-row muted">
+                        <span>90 days ago</span>
+                        <span>{ratio(monitor.uptime)} uptime</span>
+                        <span>Today</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
           )}
 
           <h3>Recent incidents</h3>
@@ -135,4 +140,16 @@ export function StatusPage() {
       )}
     </section>
   );
+}
+
+// groupMonitors splits the page's monitors, which the API orders by group,
+// into consecutive runs of one group (ADR-0022). Ungrouped ones come last.
+export function groupMonitors(monitors: StatusMonitor[]): { group: string | null; monitors: StatusMonitor[] }[] {
+  const groups: { group: string | null; monitors: StatusMonitor[] }[] = [];
+  for (const monitor of monitors) {
+    const last = groups.at(-1);
+    if (last && last.group === monitor.group) last.monitors.push(monitor);
+    else groups.push({ group: monitor.group, monitors: [monitor] });
+  }
+  return groups;
 }

@@ -61,8 +61,10 @@ type StatusMaintenance struct {
 }
 
 type StatusMonitor struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	Name string `json:"name"`
+	// Group is the monitor's status page group, or nil (ADR-0022).
+	Group  *string `json:"group"`
+	Status string  `json:"status"`
 	// Uptime is successful checks over all checks in Days; nil without
 	// checks.
 	Uptime *float64 `json:"uptime"`
@@ -88,6 +90,7 @@ type StatusIncident struct {
 type PublicMonitor struct {
 	ID      string
 	Name    string
+	Group   *string
 	Enabled bool
 	Down    bool
 	// Maintenance: one of its maintenance windows is active.
@@ -134,6 +137,7 @@ const DateLayout = "2006-01-02"
 // BuildStatusPage assembles the page from the public monitors (with their
 // display names), their down incidents and their maintenance windows.
 // Monitors in maintenance do not count towards the overall status.
+// Monitors are ordered by group, ungrouped last, then by name (ADR-0022).
 func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, maintenance []PublicMaintenance, now time.Time) StatusPage {
 	now = now.UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -149,7 +153,7 @@ func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, maint
 	active, down := 0, 0
 	for _, m := range monitors {
 		names[m.ID] = m.Name
-		sm := StatusMonitor{Name: m.Name, Status: MonitorStatusOperational, Days: make([]StatusDay, 0, StatusHistoryDays)}
+		sm := StatusMonitor{Name: m.Name, Group: m.Group, Status: MonitorStatusOperational, Days: make([]StatusDay, 0, StatusHistoryDays)}
 		switch {
 		case !m.Enabled:
 			sm.Status = MonitorStatusPaused
@@ -176,7 +180,6 @@ func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, maint
 		sm.Uptime = availability(DayCounts{Checks: checks, Failures: failures})
 		page.Monitors = append(page.Monitors, sm)
 	}
-	slices.SortStableFunc(page.Monitors, func(a, b StatusMonitor) int { return strings.Compare(a.Name, b.Name) })
 
 	switch {
 	case down > 0 && down == active:
@@ -210,7 +213,32 @@ func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, maint
 			Title: w.Title, StartsAt: w.StartsAt, EndsAt: w.EndsAt, Monitors: covered,
 		})
 	}
+	slices.SortStableFunc(page.Monitors, compareStatusMonitors)
+
 	return page
+}
+
+// compareStatusMonitors orders grouped monitors before ungrouped ones, by
+// group and then by name, case-insensitively with exact order to break ties.
+func compareStatusMonitors(a, b StatusMonitor) int {
+	switch {
+	case a.Group == nil && b.Group != nil:
+		return 1
+	case a.Group != nil && b.Group == nil:
+		return -1
+	case a.Group != nil:
+		if c := compareFold(*a.Group, *b.Group); c != 0 {
+			return c
+		}
+	}
+	return compareFold(a.Name, b.Name)
+}
+
+func compareFold(a, b string) int {
+	if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
 }
 
 func availability(c DayCounts) *float64 {

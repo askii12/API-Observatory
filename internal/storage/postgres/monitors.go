@@ -38,7 +38,8 @@ var monitorColumns = `
 	m.id, m.name, m.url, m.interval_seconds, m.timeout_ms, m.enabled,
 	m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
 	` + nextRunAtSQL + `, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name, m.tls_expiry_days,
-	array_to_json(m.expected_status_codes)::text, m.body_contains, m.method, m.headers::text`
+	array_to_json(m.expected_status_codes)::text, m.body_contains, m.method, m.headers::text,
+	array_to_json(m.tags)::text, m.status_group`
 
 // rowScanner is satisfied by *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -47,7 +48,7 @@ type rowScanner interface {
 
 func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 	var sloTarget sql.NullFloat64
-	var statusCodes, headers string
+	var statusCodes, headers, tags string
 	err := row.Scan(
 		&monitor.ID,
 		&monitor.Name,
@@ -69,6 +70,8 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 		nullStringDest{&monitor.BodyContains},
 		&monitor.Method,
 		&headers,
+		&tags,
+		nullStringDest{&monitor.StatusGroup},
 	)
 	monitor.SLOTarget = nil
 	if err == nil && sloTarget.Valid {
@@ -84,6 +87,10 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 	if monitor.Headers, err = decodeHeaders(headers); err != nil {
 		return err
 	}
+	monitor.Tags = []string{}
+	if err := json.Unmarshal([]byte(tags), &monitor.Tags); err != nil {
+		return fmt.Errorf("decode tags: %w", err)
+	}
 	return nil
 }
 
@@ -98,9 +105,9 @@ func (r *MonitorRepository) Create(
 			name, url, interval_seconds, timeout_ms, enabled,
 			alerts_enabled, failure_threshold, recovery_threshold, slo_target,
 			public, public_name, tls_expiry_days, expected_status_codes, body_contains,
-			method, headers
+			method, headers, tags, status_group
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		RETURNING
 			id, created_at, created_at, updated_at
 	`
@@ -124,6 +131,8 @@ func (r *MonitorRepository) Create(
 		monitor.BodyContains,
 		methodArg(monitor.Method),
 		headersArg(monitor.Headers),
+		tagsArg(monitor.Tags),
+		monitor.StatusGroup,
 	).Scan(
 		&monitor.ID,
 		&monitor.NextRunAt,
@@ -132,15 +141,19 @@ func (r *MonitorRepository) Create(
 	)
 }
 
+// List returns monitors newest first; with tags, those that have all of
+// them, found through the GIN index (ADR-0022).
 func (r *MonitorRepository) List(
 	ctx context.Context,
+	tags []string,
 ) ([]domain.Monitor, error) {
 	query := `SELECT ` + monitorColumns + `
 		FROM monitors AS m
+		WHERE m.tags @> $1::text[]
 		ORDER BY m.created_at DESC
 	`
 
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, query, tagsArg(tags))
 	if err != nil {
 		return nil, err
 	}
@@ -214,8 +227,10 @@ func (r *MonitorRepository) Update(
 			body_contains = $14,
 			method = $15,
 			headers = $16,
+			tags = $17,
+			status_group = $18,
 			updated_at = NOW()
-		WHERE id = $17
+		WHERE id = $19
 		RETURNING ` + monitorColumns
 
 	err := scanMonitor(r.db.QueryRowContext(
@@ -237,6 +252,8 @@ func (r *MonitorRepository) Update(
 		monitor.BodyContains,
 		methodArg(monitor.Method),
 		headersArg(monitor.Headers),
+		tagsArg(monitor.Tags),
+		monitor.StatusGroup,
 		monitor.ID,
 	), monitor)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
@@ -282,6 +299,14 @@ func statusCodesArg(codes []int) []int32 {
 	return out
 }
 
+// tagsArg passes tags as a TEXT[]: never NULL, which the column rejects.
+func tagsArg(tags []string) []string {
+	if tags == nil {
+		return []string{}
+	}
+	return tags
+}
+
 // storedHeader is how request headers are stored (ADR-0021): unlike
 // domain.RequestHeader, it serializes the value.
 type storedHeader struct {
@@ -317,4 +342,29 @@ func methodArg(method string) string {
 		return domain.MethodGet
 	}
 	return method
+}
+
+// ListTags returns the tags in use with how many monitors have each, by
+// tag (ADR-0022).
+func (r *MonitorRepository) ListTags(ctx context.Context) ([]domain.TagCount, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT tag, COUNT(*)
+		FROM monitors AS m, unnest(m.tags) AS tag
+		GROUP BY tag
+		ORDER BY tag
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
+	}
+	defer rows.Close()
+
+	tags := make([]domain.TagCount, 0)
+	for rows.Next() {
+		var t domain.TagCount
+		if err := rows.Scan(&t.Tag, &t.Monitors); err != nil {
+			return nil, fmt.Errorf("scan tag: %w", err)
+		}
+		tags = append(tags, t)
+	}
+	return tags, rows.Err()
 }

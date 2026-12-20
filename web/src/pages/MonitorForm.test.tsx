@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Monitor } from "../api/types";
 import { App } from "../App";
 import { fakeFetch, renderApp, VALID_KEY } from "../test-utils";
-import { DEFAULTS, headerInputs, parseStatusCodes, validateHeaders, validateMonitor } from "./MonitorForm";
+import { DEFAULTS, headerInputs, parseStatusCodes, parseTags, validateHeaders, validateMonitor } from "./MonitorForm";
 
 const existing: Monitor = {
   id: "m1",
@@ -21,6 +21,8 @@ const existing: Monitor = {
   body_contains: null,
   method: "GET",
   headers: [{ name: "Authorization" }, { name: "X-Tenant" }],
+  tags: [],
+  status_group: null,
   slo_target: null,
   public: false,
   public_name: null,
@@ -114,6 +116,22 @@ describe("headers", () => {
   });
 });
 
+describe("tags", () => {
+  it("reads commas and spaces, without duplicates, sorted", () => {
+    expect(parseTags(" team:payments, env/prod  env/prod,,")).toEqual(["env/prod", "team:payments"]);
+    expect(parseTags("  ")).toEqual([]);
+  });
+
+  it("validates like the API", () => {
+    const valid = { ...DEFAULTS, name: "x", url: "https://a.example" };
+    expect(validateMonitor({ ...valid, tags: ["team:payments", "tier-1"], status_group: " API " })).toEqual({});
+    for (const tags of [["Prod"], ["-prod"], ["x".repeat(33)], Array.from({ length: 11 }, (_, i) => `t${i}`)]) {
+      expect(validateMonitor({ ...valid, tags }).tags, tags.join()).toBeDefined();
+    }
+    expect(validateMonitor({ ...valid, status_group: "g".repeat(61) }).status_group).toBeDefined();
+  });
+});
+
 describe("parseStatusCodes", () => {
   it("reads commas and spaces, and keeps junk as NaN for validation", () => {
     expect(parseStatusCodes("")).toEqual([]);
@@ -178,10 +196,17 @@ describe("monitor management", () => {
     await user.type(screen.getByLabelText("URL"), "https://payments.example.com");
     await user.click(screen.getByLabelText(/Public: show on the status page/));
     await user.type(screen.getByLabelText("Public name"), " Payments ");
+    await user.type(screen.getByLabelText("Status page group"), " API ");
+    await user.type(screen.getByLabelText("Tags"), "team:payments env:prod");
     await user.click(screen.getByRole("button", { name: "Create monitor" }));
 
     expect(await screen.findByRole("link", { name: "Public: Payments" })).toHaveAttribute("href", "/status");
-    expect(bodyOf(fetchFn, "POST")).toMatchObject({ public: true, public_name: "Payments" });
+    expect(bodyOf(fetchFn, "POST")).toMatchObject({
+      public: true,
+      public_name: "Payments",
+      status_group: "API",
+      tags: ["env:prod", "team:payments"],
+    });
   });
 
   it("does not send an invalid form", async () => {
@@ -260,6 +285,8 @@ describe("monitor management", () => {
       body_contains: ' "ok"',
       method: "GET",
       headers: [{ name: "Authorization" }, { name: "Accept", value: "application/json" }],
+      tags: [],
+      status_group: null,
       slo_target: null,
       public: false,
       public_name: null,

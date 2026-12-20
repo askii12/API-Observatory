@@ -18,6 +18,7 @@ import type {
   Role,
   SLOReport,
   StatusPage,
+  TagCount,
 } from "./types";
 
 // ApiError carries the HTTP status, so callers can tell a revoked key (401)
@@ -192,8 +193,14 @@ export class ApiClient {
     return this.request<ChannelTestResult>("POST", `/api/v1/notification-channels/${encodeURIComponent(id)}/test`);
   }
 
-  listMonitors(signal?: AbortSignal) {
-    return this.get<Monitor[]>("/api/v1/monitors", signal);
+  // With tags, only the monitors that have every one of them (ADR-0022).
+  listMonitors(signal?: AbortSignal, tags: readonly string[] = []) {
+    const query = new URLSearchParams(tags.map((tag) => ["tag", tag]));
+    return this.get<Monitor[]>(`/api/v1/monitors${tags.length > 0 ? `?${query}` : ""}`, signal);
+  }
+
+  listMonitorTags(signal?: AbortSignal) {
+    return this.get<TagCount[]>("/api/v1/monitor-tags", signal);
   }
 
   getMonitor(id: string, signal?: AbortSignal) {

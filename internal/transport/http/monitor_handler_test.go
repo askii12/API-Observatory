@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,12 +42,37 @@ func (m *mockMonitorRepository) Create(
 
 func (m *mockMonitorRepository) List(
 	ctx context.Context,
+	tags []string,
 ) ([]domain.Monitor, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
 
-	return m.monitors, nil
+	list := make([]domain.Monitor, 0, len(m.monitors))
+	for _, monitor := range m.monitors {
+		if !slices.ContainsFunc(tags, func(tag string) bool { return !slices.Contains(monitor.Tags, tag) }) {
+			list = append(list, monitor)
+		}
+	}
+	return list, nil
+}
+
+func (m *mockMonitorRepository) ListTags(ctx context.Context) ([]domain.TagCount, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	counts := map[string]int{}
+	for _, monitor := range m.monitors {
+		for _, tag := range monitor.Tags {
+			counts[tag]++
+		}
+	}
+	tags := make([]domain.TagCount, 0, len(counts))
+	for tag, n := range counts {
+		tags = append(tags, domain.TagCount{Tag: tag, Monitors: n})
+	}
+	slices.SortFunc(tags, func(a, b domain.TagCount) int { return strings.Compare(a.Tag, b.Tag) })
+	return tags, nil
 }
 
 func (m *mockMonitorRepository) GetByID(
@@ -143,6 +169,7 @@ func newTestServer(repo domain.MonitorRepository) http.Handler {
 	mux.HandleFunc("GET /api/v1/monitors/{id}", handler.Get)
 	mux.HandleFunc("PUT /api/v1/monitors/{id}", handler.Update)
 	mux.HandleFunc("DELETE /api/v1/monitors/{id}", handler.Delete)
+	mux.HandleFunc("GET /api/v1/monitor-tags", handler.ListTags)
 
 	return mux
 }

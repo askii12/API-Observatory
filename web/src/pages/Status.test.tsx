@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { StatusDay, StatusPage } from "../api/types";
 import { App } from "../App";
 import { fakeFetch, renderApp } from "../test-utils";
-import { dayClass } from "./Status";
+import { dayClass, groupMonitors } from "./Status";
 
 function days(last: Partial<StatusDay> = {}): StatusDay[] {
   return Array.from({ length: 90 }, (_, i) => ({
@@ -19,8 +19,8 @@ const page: StatusPage = {
   status: "partial_outage",
   updated_at: "2026-12-13T10:00:00Z",
   monitors: [
-    { name: "API", status: "down", uptime: 0.9512, days: days({ checks: 100, failures: 50, availability: 0.5 }) },
-    { name: "Website", status: "operational", uptime: 1, days: days() },
+    { name: "API", group: null, status: "down", uptime: 0.9512, days: days({ checks: 100, failures: 50, availability: 0.5 }) },
+    { name: "Website", group: null, status: "operational", uptime: 1, days: days() },
   ],
   incidents: [
     { monitor: "API", opened_at: "2026-12-13T09:00:00Z", resolved_at: null },
@@ -61,7 +61,7 @@ describe("status page", () => {
   it("shows maintenance windows and the maintenance state", async () => {
     const withMaintenance: StatusPage = {
       ...page,
-      monitors: [{ name: "API", status: "maintenance", uptime: 1, days: days() }],
+      monitors: [{ name: "API", group: null, status: "maintenance", uptime: 1, days: days() }],
       maintenance: [
         { title: "Database upgrade", starts_at: "2026-12-13T09:30:00Z", ends_at: "2026-12-13T11:00:00Z", monitors: ["API"] },
         { title: "Network change", starts_at: "2026-12-14T09:30:00Z", ends_at: "2026-12-14T10:00:00Z", monitors: ["API", "Website"] },
@@ -85,5 +85,34 @@ describe("status page", () => {
     expect(dayClass(day(1))).toBe("day ok");
     expect(dayClass(day(0.995))).toBe("day warn");
     expect(dayClass(day(0.98))).toBe("day bad");
+  });
+});
+
+describe("status page groups", () => {
+  it("splits the ordered monitors into runs of one group", () => {
+    const m = (name: string, group: string | null) => ({ name, group, status: "operational" as const, uptime: 1, days: [] });
+    expect(groupMonitors([m("a", "API"), m("b", "API"), m("c", "Web"), m("d", null)]).map((g) => [g.group, g.monitors.length])).toEqual([
+      ["API", 2],
+      ["Web", 1],
+      [null, 1],
+    ]);
+  });
+
+  it("draws headings only when there is more than one group", async () => {
+    sessionStorage.clear();
+    const grouped = {
+      ...page,
+      monitors: [{ ...page.monitors[0]!, group: "API" }, page.monitors[1]!],
+    };
+    renderApp(<App />, fakeFetch({ "/api/v1/status": grouped }), "/status");
+    expect(await screen.findByRole("heading", { name: "API" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Other services" })).toBeInTheDocument();
+  });
+
+  it("draws no headings without groups", async () => {
+    sessionStorage.clear();
+    renderApp(<App />, fakeFetch({ "/api/v1/status": page }), "/status");
+    await screen.findByRole("status");
+    expect(screen.queryByRole("heading", { name: "Other services" })).not.toBeInTheDocument();
   });
 });

@@ -36,6 +36,7 @@ type createMonitorRequest struct {
 	publicFields
 	assertionFields
 	requestFields
+	labelFields
 }
 
 type updateMonitorRequest struct {
@@ -50,6 +51,7 @@ type updateMonitorRequest struct {
 	publicFields
 	assertionFields
 	requestFields
+	labelFields
 }
 
 // alertFields are optional in both requests, so clients written before
@@ -152,6 +154,45 @@ type optionalInts struct {
 }
 
 func (o *optionalInts) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	o.Value = nil
+	if string(data) == "null" {
+		return nil
+	}
+	return json.Unmarshal(data, &o.Value)
+}
+
+// labelFields are the tags and status page group (ADR-0022). Omitted on
+// update they keep the current values; [] or null clears tags, null or
+// blank clears the group.
+type labelFields struct {
+	Tags        optionalStrings `json:"tags"`
+	StatusGroup optionalString  `json:"status_group"`
+}
+
+// apply sets the given fields on monitor; ok is false for an invalid tag
+// or a group that is too long.
+func (f labelFields) apply(monitor *domain.Monitor) (ok bool) {
+	if f.Tags.Set {
+		if monitor.Tags, ok = domain.NormalizeTags(f.Tags.Value); !ok {
+			return false
+		}
+	}
+	if f.StatusGroup.Set {
+		if monitor.StatusGroup, ok = domain.NormalizeStatusGroup(f.StatusGroup.Value); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// optionalStrings tells an omitted list from null, like optionalInts.
+type optionalStrings struct {
+	Set   bool
+	Value []string
+}
+
+func (o *optionalStrings) UnmarshalJSON(data []byte) error {
 	o.Set = true
 	o.Value = nil
 	if string(data) == "null" {
@@ -390,13 +431,15 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 		RecoveryThreshold: domain.DefaultRecoveryThreshold,
 		TLSExpiryDays:     domain.DefaultTLSExpiryDays,
 		SLOTarget:         req.SLOTarget.Value,
+		Tags:              []string{},
 	}
 	req.alertFields.apply(monitor)
 	publicOK := req.publicFields.apply(monitor)
 	assertionsOK := req.assertionFields.apply(monitor)
 	requestOK, _ := req.requestFields.apply(monitor, nil)
+	labelsOK := req.labelFields.apply(monitor)
 
-	if !publicOK || !assertionsOK || !requestOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	if !publicOK || !assertionsOK || !requestOK || !labelsOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
@@ -412,7 +455,21 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *MonitorHandler) List(w http.ResponseWriter, r *http.Request) {
-	monitors, err := h.repo.List(r.Context())
+	// ?tag=a&tag=b: monitors with every tag (ADR-0022). An invalid tag can
+	// never match, so it is an error rather than an empty list.
+	tags := r.URL.Query()["tag"]
+	if len(tags) > domain.MaxTagFilters {
+		writeError(w, http.StatusBadRequest, "too many tag filters")
+		return
+	}
+	for _, tag := range tags {
+		if !domain.ValidTag(tag) {
+			writeError(w, http.StatusBadRequest, "invalid tag")
+			return
+		}
+	}
+
+	monitors, err := h.repo.List(r.Context(), tags)
 	if err != nil {
 		writeInternalError(w, r, "failed to list monitors", err)
 		return
@@ -494,6 +551,8 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	monitor.BodyContains = current.BodyContains
 	monitor.Method = current.Method
 	monitor.Headers = current.Headers
+	monitor.Tags = current.Tags
+	monitor.StatusGroup = current.StatusGroup
 	req.alertFields.apply(monitor)
 	if req.SLOTarget.Set {
 		monitor.SLOTarget = req.SLOTarget.Value
@@ -502,7 +561,8 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	publicOK := req.publicFields.apply(monitor)
 	assertionsOK := req.assertionFields.apply(monitor)
 	requestOK, valuesGiven := req.requestFields.apply(monitor, current.Headers)
-	if !publicOK || !assertionsOK || !requestOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	labelsOK := req.labelFields.apply(monitor)
+	if !publicOK || !assertionsOK || !requestOK || !labelsOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
@@ -553,4 +613,14 @@ func (h *MonitorHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	h.audit.deleted(r, domain.AuditTargetMonitor, id, current.Name)
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListTags returns the tags in use with their monitor counts (ADR-0022).
+func (h *MonitorHandler) ListTags(w http.ResponseWriter, r *http.Request) {
+	tags, err := h.repo.ListTags(r.Context())
+	if err != nil {
+		writeInternalError(w, r, "failed to list tags", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tags)
 }

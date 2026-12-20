@@ -33,7 +33,7 @@ flowchart LR
 - Incident queries and notification channel CRUD; sends test events to channels on request.
 - AI incident summaries on request (ADR-0012): `internal/summary` sends aggregates of an incident's checks, never the monitor URL, to the Claude API and stores the plain-text answer on the incident. Off unless `AI_SUMMARIES_ENABLED`.
 - Query monitor and result data, analytics and availability SLOs.
-- The public status page (ADR-0013): `GET /api/v1/status`, without a key, for monitors marked `public`; computed at most every 30 seconds per process and cached.
+- The public status page (ADR-0013): `GET /api/v1/status`, without a key, for monitors marked `public`, ordered by their status page group and then by name (ADR-0022); computed at most every 30 seconds per process and cached.
 - Maintenance windows (ADR-0016): CRUD under `/api/v1/maintenance-windows`, reads for viewers, changes for admins. A window covers 1–1000 monitors for at most 7 days; it may already have started but not ended, and an ended window cannot change.
 - Health/readiness endpoints.
 - Prometheus metrics endpoint.

@@ -126,7 +126,7 @@ func TestMonitorRepositoryCRUD(t *testing.T) {
 	}
 
 	// LIST
-	monitors, err := repo.List(ctx)
+	monitors, err := repo.List(ctx, nil)
 	if err != nil {
 		t.Fatalf("list monitors: %v", err)
 	}

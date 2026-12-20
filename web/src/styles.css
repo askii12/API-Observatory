@@ -191,6 +191,14 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 3
 .nowrap { white-space: nowrap; }
 .pager { margin: 16px 0 0; justify-content: flex-end; }
 .key-form { margin-bottom: 16px; }
+.tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin: 0 0 0 8px; vertical-align: middle; }
+p.tags { display: flex; margin: 0 0 16px; }
+.tag { display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--secondary); font: 12px/20px var(--mono); cursor: pointer; text-decoration: none; }
+.tag:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 24%, transparent); }
+.tag[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.tag-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.status-group + .status-group { margin-top: 24px; }
+.status-group h3 { margin: 0; font-size: 15px; font-weight: 500; }
 .created-key { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 16px; margin-bottom: 16px; }
 .created-key p { margin: 0 0 8px; }
 .created-key .row { align-items: center; gap: 8px; }

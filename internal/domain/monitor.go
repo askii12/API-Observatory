@@ -41,11 +41,15 @@ type Monitor struct {
 	BodyContains        *string `json:"body_contains"`
 	// Method is GET or HEAD; Headers are sent with every check, their
 	// values write-only (ADR-0021).
-	Method    string          `json:"method"`
-	Headers   []RequestHeader `json:"headers"`
-	NextRunAt time.Time       `json:"next_run_at"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	Method  string          `json:"method"`
+	Headers []RequestHeader `json:"headers"`
+	// Tags are internal labels for filtering, sorted, never nil; StatusGroup
+	// arranges the public status page (ADR-0022).
+	Tags        []string  `json:"tags"`
+	StatusGroup *string   `json:"status_group"`
+	NextRunAt   time.Time `json:"next_run_at"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // MaxPublicNameLength bounds Monitor.PublicName, in characters.
@@ -66,7 +70,10 @@ var ErrNotFound = errors.New("not found")
 // ErrNotFound when no monitor has the given ID.
 type MonitorRepository interface {
 	Create(ctx context.Context, monitor *Monitor) error
-	List(ctx context.Context) ([]Monitor, error)
+	// List returns monitors newest first; with tags, only those that have
+	// every one of them (ADR-0022).
+	List(ctx context.Context, tags []string) ([]Monitor, error)
+	MonitorTagLister
 	GetByID(ctx context.Context, id string) (*Monitor, error)
 	Update(ctx context.Context, monitor *Monitor) error
 	Delete(ctx context.Context, id string) error

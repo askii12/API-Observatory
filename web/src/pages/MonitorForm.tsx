@@ -24,6 +24,9 @@ export const LIMITS = {
   headerValue: 1024,
   sloTarget: [50, 99.999],
   publicName: 100,
+  tags: 10,
+  tag: 32,
+  statusGroup: 60,
 } as const;
 
 // isHttpUrl matches the API's check: an absolute http or https URL with a host.
@@ -53,6 +56,8 @@ export const DEFAULTS: MonitorInput = {
   slo_target: null,
   public: false,
   public_name: null,
+  tags: [],
+  status_group: null,
 };
 
 export type FieldErrors = Partial<Record<keyof MonitorInput, string>>;
@@ -78,6 +83,15 @@ export function parseStatusCodes(text: string): number[] {
     .filter((part) => part !== "")
     .map(Number);
 }
+
+// parseTags reads the tags field: separated by commas or spaces, without
+// duplicates, sorted as the API returns them.
+export function parseTags(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).filter((part) => part !== ""))].sort();
+}
+
+// The API's tag rule (ADR-0022).
+const TAG = /^[a-z0-9][a-z0-9._:\/-]*$/;
 
 // parseSLOTarget reads the form field: empty means no SLO, anything that is
 // not a number is NaN, which validation rejects.
@@ -179,6 +193,15 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (input.public_name !== null && [...input.public_name.trim()].length > LIMITS.publicName) {
     errors.public_name = `At most ${LIMITS.publicName} characters.`;
   }
+  const badTag = input.tags.find((tag) => !TAG.test(tag) || tag.length > LIMITS.tag);
+  if (badTag !== undefined) {
+    errors.tags = `"${badTag}": lower-case letters, digits and - _ . : /, at most ${LIMITS.tag} characters.`;
+  } else if (input.tags.length > LIMITS.tags) {
+    errors.tags = `At most ${LIMITS.tags} tags.`;
+  }
+  if (input.status_group !== null && [...input.status_group.trim()].length > LIMITS.statusGroup) {
+    errors.status_group = `At most ${LIMITS.statusGroup} characters.`;
+  }
   return errors;
 }
 
@@ -207,6 +230,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
   const [sloText, setSloText] = useState(initial.slo_target === null ? "" : String(initial.slo_target));
   const [codesText, setCodesText] = useState(initial.expected_status_codes.join(", "));
   const [rows, setRows] = useState(() => headerRows(initial.headers));
+  const [tagsText, setTagsText] = useState(initial.tags.join(", "));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [failure, setFailure] = useState<ApiError>();
   const [busy, setBusy] = useState(false);
@@ -223,6 +247,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
       // Empty means no body check; otherwise kept exactly, spaces included.
       body_contains: input.body_contains === "" ? null : input.body_contains,
       headers: headerInputs(rows),
+      tags: parseTags(tagsText),
     };
     const found = validateMonitor(withSLO);
     setErrors(found);
@@ -232,7 +257,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
     setFailure(undefined);
     // Blank means no public name, as in the API.
     const publicName = input.public_name?.trim() ? input.public_name.trim() : null;
-    const body = { ...withSLO, name: input.name.trim(), url: input.url.trim(), public_name: publicName };
+    const body = { ...withSLO, name: input.name.trim(), url: input.url.trim(), public_name: publicName, status_group: input.status_group?.trim() ? input.status_group.trim() : null };
     try {
       const saved = id ? await client.updateMonitor(id, body) : await client.createMonitor(body);
       navigate(`/monitors/${saved.id}`);
@@ -302,6 +327,20 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
             onChange={(event) => set("url", event.target.value)}
           />,
           "Only public addresses are reachable; redirects are not followed.",
+        )}
+        {field(
+          "tags",
+          "Tags",
+          <input
+            id="tags"
+            value={tagsText}
+            placeholder="team:payments, env:prod"
+            spellCheck={false}
+            aria-invalid={errors.tags ? true : undefined}
+            aria-describedby={errors.tags ? "tags-error" : undefined}
+            onChange={(event) => setTagsText(event.target.value)}
+          />,
+          "Internal labels for filtering the list, separated by commas. Never shown on the status page.",
         )}
         <div className="row">
           {field("interval_seconds", "Interval (s)", number("interval_seconds"))}
@@ -448,6 +487,19 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
             onChange={(event) => set("public_name", event.target.value)}
           />,
           "Shown on the status page instead of the name. Empty to use the name.",
+        )}
+        {field(
+          "status_group",
+          "Status page group",
+          <input
+            id="status_group"
+            value={input.status_group ?? ""}
+            placeholder="API"
+            aria-invalid={errors.status_group ? true : undefined}
+            aria-describedby={errors.status_group ? "status_group-error" : undefined}
+            onChange={(event) => set("status_group", event.target.value)}
+          />,
+          "The heading this monitor appears under on the status page. Empty for none.",
         )}
         <ErrorNotice error={failure} />
         <div className="actions">

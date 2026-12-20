@@ -21,6 +21,9 @@ export interface Monitor {
   // so only names come back.
   method: RequestMethod;
   headers: { name: string }[];
+  // Internal labels, sorted; and the public status page heading (ADR-0022).
+  tags: string[];
+  status_group: string | null;
   // Availability objective in percent (ADR-0008); null for no SLO.
   slo_target: number | null;
   // Shown on the public status page (ADR-0013), as public_name when set.
@@ -136,6 +139,8 @@ export interface MonitorInput {
   method: RequestMethod;
   // An entry without a value keeps the stored value of that header.
   headers: HeaderInput[];
+  tags: string[];
+  status_group: string | null;
   slo_target: number | null;
   public: boolean;
   public_name: string | null;
@@ -163,6 +168,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     body_contains,
     method,
     headers,
+    tags,
+    status_group,
     slo_target,
     public: isPublic,
     public_name,
@@ -181,6 +188,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     body_contains,
     method,
     headers: headers.map(({ name }) => ({ name })),
+    tags,
+    status_group,
     slo_target,
     public: isPublic,
     public_name,
@@ -257,6 +266,8 @@ export interface StatusMaintenance {
 
 export interface StatusMonitor {
   name: string;
+  // The status page heading; monitors come ordered by it (ADR-0022).
+  group: string | null;
   status: "operational" | "down" | "paused" | "maintenance";
   // 0 to 1 over the 90 days; null without checks.
   uptime: number | null;
@@ -332,4 +343,10 @@ export interface APIKey {
 
 export interface CreatedAPIKey extends APIKey {
   key: string;
+}
+
+// A tag in use and how many monitors have it (ADR-0022).
+export interface TagCount {
+  tag: string;
+  monitors: number;
 }

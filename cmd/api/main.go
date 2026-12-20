@@ -257,6 +257,7 @@ func newRouter(
 	route("GET /api/v1/monitors/{id}", viewer, monitorHandler.Get)
 	route("PUT /api/v1/monitors/{id}", admin, monitorHandler.Update)
 	route("DELETE /api/v1/monitors/{id}", admin, monitorHandler.Delete)
+	route("GET /api/v1/monitor-tags", viewer, monitorHandler.ListTags)
 	route("GET /api/v1/monitors/{id}/results", viewer, probeResultHandler.List)
 	route("GET /api/v1/monitors/{id}/analytics", viewer, analyticsHandler.Get)
 	route("GET /api/v1/monitors/{id}/slo", viewer, sloHandler.Get)

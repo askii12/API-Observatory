@@ -32,7 +32,7 @@ func (r *StatusRepository) PublicMonitors(ctx context.Context, from, now time.Ti
 	today := utcDay(now)
 
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT m.id, COALESCE(m.public_name, m.name), m.enabled,
+		SELECT m.id, COALESCE(m.public_name, m.name), m.status_group, m.enabled,
 			EXISTS (
 				SELECT 1 FROM incidents AS i
 				WHERE i.monitor_id = m.id AND i.kind = 'down' AND i.resolved_at IS NULL
@@ -53,7 +53,7 @@ func (r *StatusRepository) PublicMonitors(ctx context.Context, from, now time.Ti
 	index := map[string]int{}
 	for rows.Next() {
 		m := domain.PublicMonitor{Counts: map[string]domain.DayCounts{}}
-		if err := rows.Scan(&m.ID, &m.Name, &m.Enabled, &m.Down, &m.Maintenance); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, nullStringDest{&m.Group}, &m.Enabled, &m.Down, &m.Maintenance); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan public monitor: %w", err)
 		}
