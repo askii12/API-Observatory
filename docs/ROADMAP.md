@@ -58,3 +58,4 @@ Status as of 2026-12-13: M0–M7 are done. Notes in italics record where the imp
 - [x] API rate limiting — *token buckets in each API process: per API key, and per client address for the status page and failed authentication; `X-Forwarded-For` only from trusted proxies (ADR-0015)*
 - [x] Maintenance windows — *one-off windows of up to 7 days over chosen monitors: no incident opens, and their checks, marked when recorded, are left out of availability and the SLO; shown on the status page for public monitors (ADR-0016)*
 - [x] TLS certificate expiry — *each `https` check records the earliest expiry in its certificate chain; a `tls_expiry` incident opens within a per-monitor threshold, 14 days by default (ADR-0017)*
+- [x] Response assertions — *expected status codes per monitor and a required substring in the first 64 KiB of the body; a failed check never stores the body (ADR-0019)*

@@ -34,10 +34,14 @@ type Monitor struct {
 	PublicName *string `json:"public_name"`
 	// TLSExpiryDays opens a tls_expiry incident when the certificate expires
 	// within this many days; 0 turns it off (ADR-0017).
-	TLSExpiryDays int       `json:"tls_expiry_days"`
-	NextRunAt     time.Time `json:"next_run_at"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	TLSExpiryDays int `json:"tls_expiry_days"`
+	// Response assertions (ADR-0019): the codes a check expects, empty for
+	// any 2xx or 3xx, never nil; and text the body must contain, or nil.
+	ExpectedStatusCodes []int     `json:"expected_status_codes"`
+	BodyContains        *string   `json:"body_contains"`
+	NextRunAt           time.Time `json:"next_run_at"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 // MaxPublicNameLength bounds Monitor.PublicName, in characters.

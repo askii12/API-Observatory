@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -36,7 +37,8 @@ var nextRunAtSQL = `COALESCE((
 var monitorColumns = `
 	m.id, m.name, m.url, m.interval_seconds, m.timeout_ms, m.enabled,
 	m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
-	` + nextRunAtSQL + `, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name, m.tls_expiry_days`
+	` + nextRunAtSQL + `, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name, m.tls_expiry_days,
+	array_to_json(m.expected_status_codes)::text, m.body_contains`
 
 // rowScanner is satisfied by *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -45,6 +47,7 @@ type rowScanner interface {
 
 func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 	var sloTarget sql.NullFloat64
+	var statusCodes string
 	err := row.Scan(
 		&monitor.ID,
 		&monitor.Name,
@@ -62,12 +65,21 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 		&monitor.Public,
 		nullStringDest{&monitor.PublicName},
 		&monitor.TLSExpiryDays,
+		&statusCodes,
+		nullStringDest{&monitor.BodyContains},
 	)
 	monitor.SLOTarget = nil
 	if err == nil && sloTarget.Valid {
 		monitor.SLOTarget = &sloTarget.Float64
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	monitor.ExpectedStatusCodes = []int{}
+	if err := json.Unmarshal([]byte(statusCodes), &monitor.ExpectedStatusCodes); err != nil {
+		return fmt.Errorf("decode expected status codes: %w", err)
+	}
+	return nil
 }
 
 // Create inserts a monitor. Its NextRunAt is its creation time: it is due as
@@ -80,9 +92,9 @@ func (r *MonitorRepository) Create(
 		INSERT INTO monitors (
 			name, url, interval_seconds, timeout_ms, enabled,
 			alerts_enabled, failure_threshold, recovery_threshold, slo_target,
-			public, public_name, tls_expiry_days
+			public, public_name, tls_expiry_days, expected_status_codes, body_contains
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		RETURNING
 			id, created_at, created_at, updated_at
 	`
@@ -102,6 +114,8 @@ func (r *MonitorRepository) Create(
 		monitor.Public,
 		monitor.PublicName,
 		monitor.TLSExpiryDays,
+		statusCodesArg(monitor.ExpectedStatusCodes),
+		monitor.BodyContains,
 	).Scan(
 		&monitor.ID,
 		&monitor.NextRunAt,
@@ -188,8 +202,10 @@ func (r *MonitorRepository) Update(
 			public = $10,
 			public_name = $11,
 			tls_expiry_days = $12,
+			expected_status_codes = $13,
+			body_contains = $14,
 			updated_at = NOW()
-		WHERE id = $13
+		WHERE id = $15
 		RETURNING ` + monitorColumns
 
 	err := scanMonitor(r.db.QueryRowContext(
@@ -207,6 +223,8 @@ func (r *MonitorRepository) Update(
 		monitor.Public,
 		monitor.PublicName,
 		monitor.TLSExpiryDays,
+		statusCodesArg(monitor.ExpectedStatusCodes),
+		monitor.BodyContains,
 		monitor.ID,
 	), monitor)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
@@ -240,4 +258,14 @@ func (r *MonitorRepository) Delete(
 	}
 
 	return nil
+}
+
+// statusCodesArg passes expected status codes as an INTEGER[]: never NULL,
+// which the column rejects.
+func statusCodesArg(codes []int) []int32 {
+	out := make([]int32, len(codes))
+	for i, c := range codes {
+		out[i] = int32(c)
+	}
+	return out
 }

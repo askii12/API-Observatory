@@ -16,6 +16,9 @@ export const LIMITS = {
   timeout: [500, 30000],
   threshold: [1, 100],
   tlsExpiryDays: [0, 365],
+  statusCode: [100, 599],
+  statusCodes: 10,
+  bodyContains: 256,
   sloTarget: [50, 99.999],
   publicName: 100,
 } as const;
@@ -40,6 +43,8 @@ export const DEFAULTS: MonitorInput = {
   failure_threshold: 3,
   recovery_threshold: 1,
   tls_expiry_days: 14,
+  expected_status_codes: [],
+  body_contains: null,
   slo_target: null,
   public: false,
   public_name: null,
@@ -58,6 +63,15 @@ export function validSLOTarget(value: number): boolean {
   if (!Number.isFinite(value) || value < min || value > max) return false;
   const scaled = value * 1000;
   return Math.abs(scaled - Math.round(scaled)) < 1e-6;
+}
+
+// parseStatusCodes reads "200, 204" (commas or spaces) as codes; anything
+// that is not a number becomes NaN, which validation rejects.
+export function parseStatusCodes(text: string): number[] {
+  return text
+    .split(/[\s,]+/)
+    .filter((part) => part !== "")
+    .map(Number);
 }
 
 // parseSLOTarget reads the form field: empty means no SLO, anything that is
@@ -81,6 +95,15 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (!inRange(input.failure_threshold, LIMITS.threshold)) errors.failure_threshold = "From 1 to 100.";
   if (!inRange(input.recovery_threshold, LIMITS.threshold)) errors.recovery_threshold = "From 1 to 100.";
   if (!inRange(input.tls_expiry_days, LIMITS.tlsExpiryDays)) errors.tls_expiry_days = "From 0 to 365 days; 0 turns it off.";
+  if (
+    !input.expected_status_codes.every((code) => inRange(code, LIMITS.statusCode)) ||
+    new Set(input.expected_status_codes).size > LIMITS.statusCodes
+  ) {
+    errors.expected_status_codes = `Up to ${LIMITS.statusCodes} codes from 100 to 599; empty for any 2xx or 3xx.`;
+  }
+  if (input.body_contains !== null && [...input.body_contains].length > LIMITS.bodyContains) {
+    errors.body_contains = `At most ${LIMITS.bodyContains} characters.`;
+  }
   if (input.slo_target !== null && !validSLOTarget(input.slo_target)) {
     errors.slo_target = "From 50 to 99.999, at most three decimals; empty for no SLO.";
   }
@@ -113,6 +136,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
   const [input, setInput] = useState(initial);
   // Kept as text so a half-typed "99." is not lost; parsed on submit.
   const [sloText, setSloText] = useState(initial.slo_target === null ? "" : String(initial.slo_target));
+  const [codesText, setCodesText] = useState(initial.expected_status_codes.join(", "));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [failure, setFailure] = useState<ApiError>();
   const [busy, setBusy] = useState(false);
@@ -122,7 +146,13 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const withSLO = { ...input, slo_target: parseSLOTarget(sloText) };
+    const withSLO = {
+      ...input,
+      slo_target: parseSLOTarget(sloText),
+      expected_status_codes: [...new Set(parseStatusCodes(codesText))].sort((a, b) => a - b),
+      // Empty means no body check; otherwise kept exactly, spaces included.
+      body_contains: input.body_contains === "" ? null : input.body_contains,
+    };
     const found = validateMonitor(withSLO);
     setErrors(found);
     if (Object.keys(found).length > 0 || !client) return;
@@ -205,6 +235,35 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
         <div className="row">
           {field("interval_seconds", "Interval (s)", number("interval_seconds"))}
           {field("timeout_ms", "Timeout (ms)", number("timeout_ms"))}
+        </div>
+        <div className="row">
+          {field(
+            "expected_status_codes",
+            "Expected status codes",
+            <input
+              id="expected_status_codes"
+              inputMode="numeric"
+              value={codesText}
+              placeholder="200, 204"
+              aria-invalid={errors.expected_status_codes ? true : undefined}
+              aria-describedby={errors.expected_status_codes ? "expected_status_codes-error" : undefined}
+              onChange={(event) => setCodesText(event.target.value)}
+            />,
+            "Empty for any 2xx or 3xx. Redirects are not followed.",
+          )}
+          {field(
+            "body_contains",
+            "Response must contain",
+            <input
+              id="body_contains"
+              value={input.body_contains ?? ""}
+              placeholder='"status":"ok"'
+              aria-invalid={errors.body_contains ? true : undefined}
+              aria-describedby={errors.body_contains ? "body_contains-error" : undefined}
+              onChange={(event) => set("body_contains", event.target.value)}
+            />,
+            "Exact, case-sensitive, in the first 64 KiB. Visible to viewers: no secrets.",
+          )}
         </div>
         <label className="check">
           <input type="checkbox" checked={input.enabled} onChange={(event) => set("enabled", event.target.checked)} />

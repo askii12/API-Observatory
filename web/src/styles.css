@@ -107,6 +107,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--raised) 60%, transparent);
 tr:last-child td { border-bottom: none; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .url { color: var(--muted); word-break: break-all; font-family: var(--mono); font-size: 12px; }
+.expectations { margin: 4px 0 0; font-size: 13px; }
+.expectations .mono { color: var(--secondary); white-space: pre-wrap; }
 .muted { color: var(--muted); }
 .error { color: var(--bad); }
 .error-text { color: var(--bad); font-size: 13px; }

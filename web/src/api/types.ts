@@ -13,6 +13,10 @@ export interface Monitor {
   recovery_threshold: number;
   // Warn this many days before the TLS certificate expires (ADR-0017); 0 is off.
   tls_expiry_days: number;
+  // Response assertions (ADR-0019): expected codes, [] for any 2xx or 3xx,
+  // and text the body must contain, or null.
+  expected_status_codes: number[];
+  body_contains: string | null;
   // Availability objective in percent (ADR-0008); null for no SLO.
   slo_target: number | null;
   // Shown on the public status page (ADR-0013), as public_name when set.
@@ -123,6 +127,8 @@ export interface MonitorInput {
   failure_threshold: number;
   recovery_threshold: number;
   tls_expiry_days: number;
+  expected_status_codes: number[];
+  body_contains: string | null;
   slo_target: number | null;
   public: boolean;
   public_name: string | null;
@@ -139,6 +145,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     failure_threshold,
     recovery_threshold,
     tls_expiry_days,
+    expected_status_codes,
+    body_contains,
     slo_target,
     public: isPublic,
     public_name,
@@ -153,6 +161,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     failure_threshold,
     recovery_threshold,
     tls_expiry_days,
+    expected_status_codes,
+    body_contains,
     slo_target,
     public: isPublic,
     public_name,

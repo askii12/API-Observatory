@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Monitor } from "../api/types";
 import { App } from "../App";
 import { fakeFetch, renderApp, VALID_KEY } from "../test-utils";
-import { DEFAULTS, validateMonitor } from "./MonitorForm";
+import { DEFAULTS, parseStatusCodes, validateMonitor } from "./MonitorForm";
 
 const existing: Monitor = {
   id: "m1",
@@ -17,6 +17,8 @@ const existing: Monitor = {
   failure_threshold: 5,
   recovery_threshold: 2,
   tls_expiry_days: 7,
+  expected_status_codes: [],
+  body_contains: null,
   slo_target: null,
   public: false,
   public_name: null,
@@ -51,9 +53,21 @@ describe("validateMonitor", () => {
       failure_threshold: 0,
       recovery_threshold: Number.NaN,
       tls_expiry_days: 366,
+      expected_status_codes: [200, 600],
+      body_contains: "a".repeat(257),
     });
     expect(Object.keys(errors).sort()).toEqual(
-      ["failure_threshold", "interval_seconds", "name", "recovery_threshold", "timeout_ms", "tls_expiry_days", "url"].sort(),
+      [
+        "body_contains",
+        "expected_status_codes",
+        "failure_threshold",
+        "interval_seconds",
+        "name",
+        "recovery_threshold",
+        "timeout_ms",
+        "tls_expiry_days",
+        "url",
+      ].sort(),
     );
     expect(validateMonitor({ ...DEFAULTS, name: "x".repeat(121), url: "https://a.example" }).name).toBeDefined();
     expect(validateMonitor({ ...DEFAULTS, name: "x", url: "example.com" }).url).toBeDefined();
@@ -61,6 +75,16 @@ describe("validateMonitor", () => {
     const valid = { ...DEFAULTS, name: "x", url: "https://a.example" };
     expect(validateMonitor({ ...valid, public_name: "я".repeat(100) })).toEqual({});
     expect(validateMonitor({ ...valid, public_name: "a".repeat(101) }).public_name).toBeDefined();
+  });
+});
+
+describe("parseStatusCodes", () => {
+  it("reads commas and spaces, and keeps junk as NaN for validation", () => {
+    expect(parseStatusCodes("")).toEqual([]);
+    expect(parseStatusCodes(" 200, 204 ")).toEqual([200, 204]);
+    expect(parseStatusCodes("200 301,302")).toEqual([200, 301, 302]);
+    expect(parseStatusCodes("2xx")).toEqual([Number.NaN]);
+    expect(validateMonitor({ ...DEFAULTS, name: "x", url: "https://a.example", expected_status_codes: [Number.NaN] }).expected_status_codes).toBeDefined();
   });
 });
 
@@ -175,6 +199,8 @@ describe("monitor management", () => {
     expect(timeout).toHaveValue(3000);
     await user.clear(timeout);
     await user.type(timeout, "8000");
+    await user.type(screen.getByLabelText("Expected status codes"), "204, 200 204");
+    await user.type(screen.getByLabelText("Response must contain"), ' "ok"');
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByRole("heading", { name: "payments" });
@@ -188,6 +214,8 @@ describe("monitor management", () => {
       failure_threshold: 5,
       recovery_threshold: 2,
       tls_expiry_days: 7,
+      expected_status_codes: [200, 204],
+      body_contains: ' "ok"',
       slo_target: null,
       public: false,
       public_name: null,

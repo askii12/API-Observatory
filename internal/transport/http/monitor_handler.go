@@ -31,6 +31,7 @@ type createMonitorRequest struct {
 	alertFields
 	SLOTarget optionalNumber `json:"slo_target"`
 	publicFields
+	assertionFields
 }
 
 type updateMonitorRequest struct {
@@ -43,6 +44,7 @@ type updateMonitorRequest struct {
 	alertFields
 	SLOTarget optionalNumber `json:"slo_target"`
 	publicFields
+	assertionFields
 }
 
 // alertFields are optional in both requests, so clients written before
@@ -108,6 +110,49 @@ func (p publicFields) apply(monitor *domain.Monitor) (ok bool) {
 		}
 	}
 	return true
+}
+
+// assertionFields are the response assertions (ADR-0019). Omitted on
+// update they keep the current values; [] and null clear them.
+type assertionFields struct {
+	ExpectedStatusCodes optionalInts   `json:"expected_status_codes"`
+	BodyContains        optionalString `json:"body_contains"`
+}
+
+func (a assertionFields) complete() bool {
+	return a.ExpectedStatusCodes.Set && a.BodyContains.Set
+}
+
+// apply sets the fields that were given on monitor; ok is false for an
+// invalid value. Body text is kept exactly, spaces included.
+func (a assertionFields) apply(monitor *domain.Monitor) (ok bool) {
+	if a.ExpectedStatusCodes.Set {
+		monitor.ExpectedStatusCodes = a.ExpectedStatusCodes.Value
+	}
+	codes, ok := domain.NormalizeStatusCodes(monitor.ExpectedStatusCodes)
+	if !ok {
+		return false
+	}
+	monitor.ExpectedStatusCodes = codes
+	if a.BodyContains.Set {
+		monitor.BodyContains = a.BodyContains.Value
+	}
+	return monitor.BodyContains == nil || domain.ValidBodyContains(*monitor.BodyContains)
+}
+
+// optionalInts tells an omitted list from one given; null counts as [].
+type optionalInts struct {
+	Set   bool
+	Value []int
+}
+
+func (o *optionalInts) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	o.Value = nil
+	if string(data) == "null" {
+		return nil
+	}
+	return json.Unmarshal(data, &o.Value)
 }
 
 // optionalString tells an omitted field from null, like optionalNumber.
@@ -269,8 +314,9 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	req.alertFields.apply(monitor)
 	publicOK := req.publicFields.apply(monitor)
+	assertionsOK := req.assertionFields.apply(monitor)
 
-	if !publicOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	if !publicOK || !assertionsOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
@@ -346,7 +392,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Omitted alert fields and SLO target keep their current values.
-	if !req.alertFields.complete() || !req.SLOTarget.Set || !req.publicFields.complete() {
+	if !req.alertFields.complete() || !req.SLOTarget.Set || !req.publicFields.complete() || !req.assertionFields.complete() {
 		current, err := h.repo.GetByID(r.Context(), id)
 		if errors.Is(err, domain.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "monitor not found")
@@ -363,13 +409,15 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		monitor.SLOTarget = current.SLOTarget
 		monitor.Public = current.Public
 		monitor.PublicName = current.PublicName
+		monitor.ExpectedStatusCodes = current.ExpectedStatusCodes
+		monitor.BodyContains = current.BodyContains
 	}
 	req.alertFields.apply(monitor)
 	if req.SLOTarget.Set {
 		monitor.SLOTarget = req.SLOTarget.Value
 	}
 
-	if !req.publicFields.apply(monitor) || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	if !req.publicFields.apply(monitor) || !req.assertionFields.apply(monitor) || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return

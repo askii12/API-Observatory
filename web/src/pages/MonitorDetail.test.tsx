@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { CertificateNotice } from "./MonitorDetail";
+import { CertificateNotice, Expectations } from "./MonitorDetail";
 
 const now = new Date("2026-12-20T12:00:00Z");
 
@@ -34,5 +34,22 @@ describe("CertificateNotice", () => {
   it("says when the certificate has expired", () => {
     render(<CertificateNotice expiresAt="2026-12-19T00:00:00Z" thresholdDays={14} now={now} />);
     expect(screen.getByRole("status")).toHaveTextContent(/^Certificate expired /);
+  });
+});
+
+describe("Expectations", () => {
+  it("shows nothing for the default", () => {
+    const { container } = render(<Expectations codes={[]} bodyContains={null} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("shows codes and body text", () => {
+    render(<Expectations codes={[200, 204]} bodyContains={'"status":"ok"'} />);
+    expect(screen.getByText(/Expects/)).toHaveTextContent('Expects 200, 204 with "status":"ok" in the body');
+  });
+
+  it("shows a body check on the default codes", () => {
+    render(<Expectations codes={[]} bodyContains="ok" />);
+    expect(screen.getByText(/Expects/)).toHaveTextContent("Expects any 2xx or 3xx with ok in the body");
   });
 });

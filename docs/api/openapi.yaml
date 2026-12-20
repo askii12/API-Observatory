@@ -1542,6 +1542,8 @@ components:
         - failure_threshold
         - recovery_threshold
         - tls_expiry_days
+        - expected_status_codes
+        - body_contains
         - slo_target
         - public
         - public_name
@@ -1575,6 +1577,10 @@ components:
           $ref: "#/components/schemas/RecoveryThreshold"
         tls_expiry_days:
           $ref: "#/components/schemas/TLSExpiryDays"
+        expected_status_codes:
+          $ref: "#/components/schemas/ExpectedStatusCodes"
+        body_contains:
+          $ref: "#/components/schemas/BodyContains"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1617,6 +1623,10 @@ components:
           $ref: "#/components/schemas/RecoveryThreshold"
         tls_expiry_days:
           $ref: "#/components/schemas/TLSExpiryDays"
+        expected_status_codes:
+          $ref: "#/components/schemas/ExpectedStatusCodes"
+        body_contains:
+          $ref: "#/components/schemas/BodyContains"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1663,6 +1673,40 @@ components:
           allOf:
             - $ref: "#/components/schemas/PublicName"
           description: Omitted keeps the current value; null or blank clears it.
+        expected_status_codes:
+          allOf:
+            - $ref: "#/components/schemas/ExpectedStatusCodes"
+          description: Omitted keeps the current value; [] or null clears it.
+        body_contains:
+          allOf:
+            - $ref: "#/components/schemas/BodyContains"
+          description: Omitted keeps the current value; null clears it.
+
+    ExpectedStatusCodes:
+      type: array
+      maxItems: 10
+      items:
+        type: integer
+        minimum: 100
+        maximum: 599
+      default: []
+      description: |
+        The status codes a check expects (ADR-0019), returned sorted without
+        duplicates. Empty: any code from 200 to 399. Redirects are never
+        followed, so a 3xx can be listed.
+      example: [200, 204]
+
+    BodyContains:
+      type: [string, "null"]
+      minLength: 1
+      maxLength: 256
+      description: |
+        Text the response body must contain, case-sensitive and matched
+        exactly as given, in the first 64 KiB of the body as sent (no
+        decompression). Null for no body check. A failed check never quotes
+        the body or this text. It is configuration, visible to viewers: do not
+        put secrets in it.
+      example: "\"status\":\"ok\""
 
     TLSExpiryDays:
       type: integer
@@ -1922,7 +1966,7 @@ components:
         status:
           type: string
           enum: [success, failure]
-          description: "`success` means a 2xx or 3xx response in time."
+          description: "`success` means a response in time with an expected status code (any 2xx or 3xx by default) and, when the monitor sets `body_contains`, that text in the body (ADR-0019)."
         status_code:
           type: integer
           description: HTTP status code; absent when no response arrived.

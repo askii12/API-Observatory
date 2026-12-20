@@ -133,6 +133,7 @@ export function MonitorDetail() {
       </header>
       <ErrorNotice error={actionError} />
       <p className="url">{monitor.url}</p>
+      <Expectations codes={monitor.expected_status_codes} bodyContains={monitor.body_contains} />
       <p className="muted">
         Every {monitor.interval_seconds} s, timeout {monitor.timeout_ms} ms. Alerts{" "}
         {monitor.alerts_enabled
@@ -368,6 +369,23 @@ export function CertificateNotice({
       {left <= 0
         ? `Certificate expired ${formatDateTime(expiresAt)}`
         : `Certificate expires ${formatDateTime(expiresAt)} (${when})`}
+    </p>
+  );
+}
+
+// Expectations lists the monitor's response assertions (ADR-0019), when it
+// has any beyond the default of any 2xx or 3xx.
+export function Expectations({ codes, bodyContains }: { codes: number[]; bodyContains: string | null }) {
+  if (codes.length === 0 && bodyContains === null) return null;
+  return (
+    <p className="expectations muted">
+      Expects {codes.length > 0 ? <span className="mono">{codes.join(", ")}</span> : "any 2xx or 3xx"}
+      {bodyContains !== null && (
+        <>
+          {" "}
+          with <span className="mono">{bodyContains}</span> in the body
+        </>
+      )}
     </p>
   );
 }

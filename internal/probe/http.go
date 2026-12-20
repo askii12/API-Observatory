@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -8,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/askii12/api-observatory/internal/domain"
@@ -87,12 +90,16 @@ func (p *HTTPProbe) Check(
 	defer response.Body.Close()
 	result.TLSExpiresAt = certificateExpiry(response.TLS)
 
-	// Read at most 64 KiB + 1 byte. The body is not needed for
-	// availability checks, but bounded reading avoids unbounded downloads.
-	_, _ = io.Copy(
-		io.Discard,
-		io.LimitReader(response.Body, maxResponseBodyBytes+1),
-	)
+	// Read at most 64 KiB + 1 byte: bounded reading avoids unbounded
+	// downloads. The body is kept only for a body assertion (ADR-0019),
+	// which looks at its first 64 KiB.
+	var body []byte
+	var readErr error
+	if monitor.BodyContains != nil {
+		body, readErr = io.ReadAll(io.LimitReader(response.Body, maxResponseBodyBytes))
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBodyBytes+1))
+	}
 
 	if err := checkCtx.Err(); err != nil {
 		result.CheckedAt = time.Now().UTC()
@@ -105,15 +112,36 @@ func (p *HTTPProbe) Check(
 	statusCode := response.StatusCode
 	result.StatusCode = &statusCode
 
-	if statusCode >= http.StatusOK && statusCode < http.StatusBadRequest {
-		result.Status = domain.ProbeStatusSuccess
-		return result
+	if !domain.StatusExpected(statusCode, monitor.ExpectedStatusCodes) {
+		return failedResult(result, unexpectedStatus(statusCode, monitor.ExpectedStatusCodes))
 	}
 
-	return failedResult(
-		result,
-		fmt.Sprintf("unexpected HTTP status code: %d", statusCode),
-	)
+	// Neither the body nor the expected text goes into the message: it is
+	// stored with the result and copied into incidents, notifications and
+	// AI summaries (ADR-0019).
+	if monitor.BodyContains != nil {
+		if readErr != nil {
+			return failedResult(result, fmt.Sprintf("read response body: %v", withoutURL(readErr)))
+		}
+		if !bytes.Contains(body, []byte(*monitor.BodyContains)) {
+			return failedResult(result, "response body does not contain the expected text")
+		}
+	}
+
+	result.Status = domain.ProbeStatusSuccess
+	return result
+}
+
+// unexpectedStatus names the code, and the expected ones when set.
+func unexpectedStatus(code int, expected []int) string {
+	if len(expected) == 0 {
+		return fmt.Sprintf("unexpected HTTP status code: %d", code)
+	}
+	codes := make([]string, len(expected))
+	for i, c := range expected {
+		codes[i] = strconv.Itoa(c)
+	}
+	return fmt.Sprintf("unexpected HTTP status code: %d (expected %s)", code, strings.Join(codes, ", "))
 }
 
 func failedResult(
