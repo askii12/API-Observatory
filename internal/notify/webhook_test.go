@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +181,61 @@ func TestSendRefusesPrivateAddresses(t *testing.T) {
 	case <-requests:
 		t.Error("the private receiver got a request")
 	default:
+	}
+}
+
+// The payload carries exactly these keys (ADR-0018): a field added to
+// domain.Incident, like the AI summary (ADR-0012), must not reach webhooks
+// unless it is added to PayloadIncident on purpose.
+func TestSendPayloadKeys(t *testing.T) {
+	server, requests := newReceiver(t, http.StatusOK)
+	d := testDelivery(server.URL)
+	summary, model, at := "Checks failed from eu for 5 minutes.", "claude-opus-5-5", time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	d.Incident.Kind = domain.IncidentKindDown
+	d.Incident.Summary, d.Incident.SummaryModel, d.Incident.SummaryCreatedAt = &summary, &model, &at
+
+	if err := NewWebhookSender(plainClient, time.Second).Send(context.Background(), d); err != nil {
+		t.Fatalf("Send() error = %v", err)
+	}
+	got := <-requests
+
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(got.body, &top); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]map[string]any{}
+	for _, key := range []string{"monitor", "incident"} {
+		var fields map[string]any
+		if err := json.Unmarshal(top[key], &fields); err != nil {
+			t.Fatal(err)
+		}
+		payload[key] = fields
+	}
+
+	keys := func(m map[string]any) []string {
+		out := make([]string, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		slices.Sort(out)
+		return out
+	}
+	topKeys := make([]string, 0, len(top))
+	for k := range top {
+		topKeys = append(topKeys, k)
+	}
+	slices.Sort(topKeys)
+
+	for name, c := range map[string]struct{ got, want []string }{
+		"payload":  {topKeys, []string{"delivery_id", "event", "incident", "monitor", "sent_at"}},
+		"monitor":  {keys(payload["monitor"]), []string{"id", "name"}},
+		"incident": {keys(payload["incident"]), []string{"failure_count", "id", "kind", "last_error", "monitor_id", "opened_at", "resolved_at"}},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s keys = %v, want %v", name, c.got, c.want)
+		}
+	}
+	if strings.Contains(string(got.body), summary) {
+		t.Error("payload contains the AI summary")
 	}
 }

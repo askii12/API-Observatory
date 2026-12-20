@@ -2055,7 +2055,7 @@ components:
           description: When it was resolved, by a probe or the rule evaluation; null while open.
         failure_count:
           type: integer
-          description: When the incident opened, the consecutive failures in the location that opened it (down), the failed checks in the level's long window (burn rate), or the recent checks compared (latency anomaly).
+          description: When the incident opened, the consecutive failures in the location that opened it (down), the failed checks in the level's long window (burn rate), , the recent checks compared (latency anomaly), or 1 (TLS expiry).
         last_error:
           type: [string, "null"]
           description: "For down, the error of the latest failed probe while the incident was open, prefixed with the failing locations when there are several (`down in eu-west, us-east (2 of 3): ...`); otherwise what opened it (burn rates, or recent against usual latency)."
@@ -2070,6 +2070,29 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the summary was written.
+
+    WebhookIncident:
+      type: object
+      description: |
+        The incident as webhooks carry it (ADR-0018): the fields of `Incident`
+        without the AI summary, which never leaves the API and the dashboard
+        (ADR-0012).
+      required: [id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error]
+      properties:
+        id:
+          $ref: "#/components/schemas/Incident/properties/id"
+        monitor_id:
+          $ref: "#/components/schemas/Incident/properties/monitor_id"
+        kind:
+          $ref: "#/components/schemas/IncidentKind"
+        opened_at:
+          $ref: "#/components/schemas/Incident/properties/opened_at"
+        resolved_at:
+          $ref: "#/components/schemas/Incident/properties/resolved_at"
+        failure_count:
+          $ref: "#/components/schemas/Incident/properties/failure_count"
+        last_error:
+          $ref: "#/components/schemas/Incident/properties/last_error"
 
     LocationState:
       type: object
@@ -2288,7 +2311,7 @@ components:
           description: The incident as of the change; null for test events.
           oneOf:
             - type: "null"
-            - $ref: "#/components/schemas/Incident"
+            - $ref: "#/components/schemas/WebhookIncident"
 
     ProbeResultPage:
       type: object

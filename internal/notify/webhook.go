@@ -41,12 +41,37 @@ type Payload struct {
 	Event      string           `json:"event"`
 	SentAt     time.Time        `json:"sent_at"`
 	Monitor    *PayloadMonitor  `json:"monitor"`
-	Incident   *domain.Incident `json:"incident"`
+	Incident   *PayloadIncident `json:"incident"`
 }
 
 type PayloadMonitor struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// PayloadIncident is the incident as webhooks carry it (ADR-0018): its own
+// type, so a field added to domain.Incident reaches receivers only when it
+// is added here on purpose. AI summaries never do (ADR-0012).
+type PayloadIncident struct {
+	ID           string              `json:"id"`
+	MonitorID    string              `json:"monitor_id"`
+	Kind         domain.IncidentKind `json:"kind"`
+	OpenedAt     time.Time           `json:"opened_at"`
+	ResolvedAt   *time.Time          `json:"resolved_at"`
+	FailureCount int                 `json:"failure_count"`
+	LastError    *string             `json:"last_error"`
+}
+
+func payloadIncident(in domain.Incident) *PayloadIncident {
+	return &PayloadIncident{
+		ID:           in.ID,
+		MonitorID:    in.MonitorID,
+		Kind:         in.Kind,
+		OpenedAt:     in.OpenedAt,
+		ResolvedAt:   in.ResolvedAt,
+		FailureCount: in.FailureCount,
+		LastError:    in.LastError,
+	}
 }
 
 // Error is a failed delivery. StatusCode is the HTTP status, 0 when no HTTP
@@ -85,8 +110,7 @@ func (s *WebhookSender) Send(ctx context.Context, d domain.NotificationDelivery)
 		SentAt:     s.now().UTC(),
 	}
 	if d.Event != domain.NotificationEventTest {
-		incident := d.Incident
-		payload.Incident = &incident
+		payload.Incident = payloadIncident(d.Incident)
 		payload.Monitor = &PayloadMonitor{ID: d.Incident.MonitorID, Name: d.MonitorName}
 	}
 
