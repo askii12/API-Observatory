@@ -40,9 +40,10 @@ func insertProbeResult(ctx context.Context, db execer, result domain.ProbeResult
 			error_message,
 			checked_at,
 			location,
-			maintenance
+			maintenance,
+			tls_expires_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
 
 	_, err := db.ExecContext(
@@ -56,6 +57,7 @@ func insertProbeResult(ctx context.Context, db execer, result domain.ProbeResult
 		result.CheckedAt,
 		resultLocation(result),
 		result.Maintenance,
+		result.TLSExpiresAt,
 	)
 	if isForeignKeyViolation(err) {
 		// monitor_id is the only foreign key: the monitor does not exist,
@@ -92,7 +94,8 @@ func (r *ProbeResultRepository) ListByMonitorID(
 			error_message,
 			checked_at,
 			location,
-			maintenance
+			maintenance,
+			tls_expires_at
 		FROM probe_results
 		WHERE monitor_id = $1
 		ORDER BY checked_at DESC, id DESC
@@ -121,6 +124,7 @@ func (r *ProbeResultRepository) ListByMonitorID(
 			&result.CheckedAt,
 			&result.Location,
 			&result.Maintenance,
+			&result.TLSExpiresAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan probe result: %w", err)
 		}

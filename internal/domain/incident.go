@@ -25,10 +25,13 @@ const (
 	IncidentKindSLOBurnSlow IncidentKind = "slo_burn_slow"
 	// IncidentKindLatencyAnomaly: latency far above its baseline (ADR-0010).
 	IncidentKindLatencyAnomaly IncidentKind = "latency_anomaly"
+	// IncidentKindTLSExpiry: the TLS certificate expires within the monitor's
+	// TLSExpiryDays (ADR-0017).
+	IncidentKindTLSExpiry IncidentKind = "tls_expiry"
 )
 
 // IncidentKinds lists every kind.
-var IncidentKinds = []IncidentKind{IncidentKindDown, IncidentKindSLOBurnFast, IncidentKindSLOBurnSlow, IncidentKindLatencyAnomaly}
+var IncidentKinds = []IncidentKind{IncidentKindDown, IncidentKindSLOBurnFast, IncidentKindSLOBurnSlow, IncidentKindLatencyAnomaly, IncidentKindTLSExpiry}
 
 // Incident is a period during which a monitor broke one of its rules. A
 // down incident opens after FailureThreshold consecutive failed probes and

@@ -15,6 +15,7 @@ export const LIMITS = {
   interval: [30, 86400],
   timeout: [500, 30000],
   threshold: [1, 100],
+  tlsExpiryDays: [0, 365],
   sloTarget: [50, 99.999],
   publicName: 100,
 } as const;
@@ -38,6 +39,7 @@ export const DEFAULTS: MonitorInput = {
   alerts_enabled: true,
   failure_threshold: 3,
   recovery_threshold: 1,
+  tls_expiry_days: 14,
   slo_target: null,
   public: false,
   public_name: null,
@@ -78,6 +80,7 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (!inRange(input.timeout_ms, LIMITS.timeout)) errors.timeout_ms = "From 500 to 30000 ms.";
   if (!inRange(input.failure_threshold, LIMITS.threshold)) errors.failure_threshold = "From 1 to 100.";
   if (!inRange(input.recovery_threshold, LIMITS.threshold)) errors.recovery_threshold = "From 1 to 100.";
+  if (!inRange(input.tls_expiry_days, LIMITS.tlsExpiryDays)) errors.tls_expiry_days = "From 0 to 365 days; 0 turns it off.";
   if (input.slo_target !== null && !validSLOTarget(input.slo_target)) {
     errors.slo_target = "From 50 to 99.999, at most three decimals; empty for no SLO.";
   }
@@ -155,7 +158,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
     </div>
   );
 
-  const number = (key: "interval_seconds" | "timeout_ms" | "failure_threshold" | "recovery_threshold") => (
+  const number = (key: "interval_seconds" | "timeout_ms" | "failure_threshold" | "recovery_threshold" | "tls_expiry_days") => (
     <input
       id={key}
       type="number"
@@ -219,6 +222,12 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
           {field("failure_threshold", "Failures to open an incident", number("failure_threshold"))}
           {field("recovery_threshold", "Successes to resolve it", number("recovery_threshold"))}
         </div>
+        {field(
+          "tls_expiry_days",
+          "Warn before certificate expiry (days)",
+          number("tls_expiry_days"),
+          "Opens an incident when the TLS certificate expires within this many days. 0 turns it off.",
+        )}
         {field(
           "slo_target",
           "SLO target (%)",

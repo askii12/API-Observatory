@@ -11,6 +11,8 @@ export interface Monitor {
   alerts_enabled: boolean;
   failure_threshold: number;
   recovery_threshold: number;
+  // Warn this many days before the TLS certificate expires (ADR-0017); 0 is off.
+  tls_expiry_days: number;
   // Availability objective in percent (ADR-0008); null for no SLO.
   slo_target: number | null;
   // Shown on the public status page (ADR-0013), as public_name when set.
@@ -33,6 +35,8 @@ export interface ProbeResult {
   location: string;
   // Ran in a maintenance window (ADR-0016): left out of availability and the SLO.
   maintenance: boolean;
+  // Earliest expiry in the TLS certificate chain (ADR-0017); absent for http.
+  tls_expires_at?: string;
 }
 
 // A monitor's state in one active location (ADR-0011).
@@ -43,7 +47,7 @@ export interface LocationState {
 }
 
 // The rule that opened an incident (ADR-0004, ADR-0009, ADR-0010).
-export type IncidentKind = "down" | "slo_burn_fast" | "slo_burn_slow" | "latency_anomaly";
+export type IncidentKind = "down" | "slo_burn_fast" | "slo_burn_slow" | "latency_anomaly" | "tls_expiry";
 
 export interface Incident {
   id: string;
@@ -118,6 +122,7 @@ export interface MonitorInput {
   alerts_enabled: boolean;
   failure_threshold: number;
   recovery_threshold: number;
+  tls_expiry_days: number;
   slo_target: number | null;
   public: boolean;
   public_name: string | null;
@@ -133,6 +138,7 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     alerts_enabled,
     failure_threshold,
     recovery_threshold,
+    tls_expiry_days,
     slo_target,
     public: isPublic,
     public_name,
@@ -146,6 +152,7 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     alerts_enabled,
     failure_threshold,
     recovery_threshold,
+    tls_expiry_days,
     slo_target,
     public: isPublic,
     public_name,

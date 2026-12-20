@@ -54,6 +54,7 @@ flowchart LR
 - Runs a rule loop once a minute (`internal/worker/rules.go`), one worker at a time (advisory lock). It opens or resolves rule incidents, with their notifications, in a transaction that locks the monitor row:
   - SLO burn rates (ADR-0009): counts the checks of monitors with an SLO in one query; `slo_burn_fast` and `slo_burn_slow` incidents.
   - Latency anomalies (ADR-0010): compares the median of recent successful checks with a 7-day baseline (median and MAD) recomputed hourly into `latency_baselines`; `latency_anomaly` incidents.
+  - TLS certificate expiry (ADR-0017): per monitor, the latest expiry each location recorded in the last 24 hours, the earliest across locations, against the monitor's `tls_expiry_days`; `tls_expiry` incidents.
   - Daily check counts (ADR-0013): every 10 minutes recomputes yesterday's and today's counts into `monitor_daily_checks`, for the status page.
 - Emits worker metrics and structured logs.
 
@@ -61,8 +62,8 @@ flowchart LR
 - `monitors`: target configuration.
 - `monitor_locations`: per monitor and location, the schedule and lease, the `down` rule's counters and whether that location is down (ADR-0011).
 - `worker_locations`: each location and when one of its workers last polled; active while seen in the last 2 minutes.
-- `probe_results`: immutable record of each execution, with the `location` it ran from. `maintenance` is set when it ran in a maintenance window, never recomputed: such checks are left out of availability, the SLO, burn rates, latency baselines and anomalies, and the status page counts (ADR-0016). Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
-- `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures in a majority of active locations, ADR-0004, ADR-0011), an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) or a latency anomaly (`latency_anomaly`, ADR-0010); at most one open per monitor and kind. An admin may add an AI summary (`summary`, `summary_model`, `summary_created_at`, ADR-0012).
+- `probe_results`: immutable record of each execution, with the `location` it ran from. `tls_expires_at` is the earliest expiry in the certificate chain an `https` response came over, leaving out the root (ADR-0017). `maintenance` is set when it ran in a maintenance window, never recomputed: such checks are left out of availability, the SLO, burn rates, latency baselines and anomalies, and the status page counts (ADR-0016). Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
+- `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures in a majority of active locations, ADR-0004, ADR-0011), an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) , a latency anomaly (`latency_anomaly`, ADR-0010) or an expiring TLS certificate (`tls_expiry`, ADR-0017); at most one open per monitor and kind. An admin may add an AI summary (`summary`, `summary_model`, `summary_created_at`, ADR-0012).
 - `latency_baselines`: each monitor's usual latency (median and MAD of the past week's successful checks), recomputed hourly by the rule loop (ADR-0010).
 - `monitor_daily_checks`: checks and failures per monitor and UTC day, all locations together, kept 90 days whatever the probe result retention, for the status page (ADR-0013).
 - `maintenance_windows`, `maintenance_window_monitors`: planned maintenance, one-off, with the monitors it covers (ADR-0016). The title is public when a window covers a public monitor.
@@ -116,10 +117,10 @@ Instrument inbound HTTP requests, database operations, and worker probe executio
 ### Incident
 - `id`: UUID
 - `monitor_id`: UUID
-- `kind`: `down`, `slo_burn_fast`, `slo_burn_slow` or `latency_anomaly`
+- `kind`: `down`, `slo_burn_fast`, `slo_burn_slow`, `latency_anomaly` or `tls_expiry`
 - `opened_at`: `checked_at` of the probe that opened it, or the time of the rule evaluation
 - `resolved_at`: likewise for resolving; null while open
-- `failure_count`: when it opened, consecutive failures (down), failed checks in the long window (burn rate) or recent checks compared (latency anomaly)
+- `failure_count`: when it opened, consecutive failures (down), failed checks in the long window (burn rate) , recent checks compared (latency anomaly) or 1 (TLS expiry)
 - `last_error`: error of the latest failed probe while open (down), or what opened it
 
 ## 6. Reliability and concurrency
@@ -146,7 +147,7 @@ OpenTelemetry tracing, exported over OTLP/HTTP. It is off unless `OTEL_EXPORTER_
 - AI summaries: a `summarise incident` child span around the Claude API call, with the incident ID, the model, token counts and stop reason; never the prompt or the summary.
 - Worker: one trace per processed monitor (`process monitor`, a new root even though monitors are claimed in batches), with `monitor.id`, `worker.id` and `worker.location`. Child spans: `probe` (`probe.status`, latency, response status code) and the queries saving the result and settling the lease. A failed probe (endpoint down) is a result, not a span error; a lost lease is not an error either. The probe request carries no trace headers: monitored endpoints are third-party, and the probe must send exactly the request the monitor describes. The monitor URL is never recorded, since its query string may hold credentials.
   When a result opens or resolves an incident, `process monitor` also carries `incident.transition`, `incident.id` and `incident.notifications`.
-- Rule loop: one trace per round (`evaluate rules`, a new root) with `rules.burn_candidates`, `rules.anomaly_candidates` and `rules.changes`, and the queries under it.
+- Rule loop: one trace per round (`evaluate rules`, a new root) with `rules.burn_candidates`, `rules.anomaly_candidates`, `rules.tls_candidates` and `rules.changes`, and the queries under it.
 - Notifier: one trace per delivery attempt (`deliver notification`, a new root), with `notification.id`, `notification.event`, `notification.attempt`, `notification.outcome` (`sent`, `retry`, `failed`), `incident.id`, `channel.id` and `channel.type`. Child spans: `send webhook` (client, for every channel type despite its name, with the receiver's HTTP status code when there is one) and the query recording the outcome. Only a notification given up, or an outcome that could not be recorded, marks the trace as failed; a lost lease does not. Webhook requests carry no trace headers, and the channel URL and secret are never recorded.
 - Database: a client span per query (pgx `QueryTracer`, `internal/storage/postgres`), named after the SQL command (`SELECT`, `UPDATE`), with the parameterized SQL text; argument values are never recorded. Only queries inside an existing trace get a span, so the worker's claim polls and migrations do not create one-span traces.
 - Logs: API request and handler logs, and worker failure logs, carry `trace_id`, so a trace can be found from a log line and back.
@@ -183,7 +184,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_worker_last_poll_timestamp_seconds` | gauge | When the poll loop last completed a poll |
 | `observatory_worker_probes_total{result}` | counter | Probes by `success` or `failure` of the endpoint |
 | `observatory_worker_probe_duration_seconds` | histogram | Probe duration including DNS, up to 30 s |
-| `observatory_worker_incidents_total{kind,transition}` | counter | Incidents `opened` or `resolved`, by kind: `down` (probe results), `slo_burn_fast`, `slo_burn_slow`, `latency_anomaly` |
+| `observatory_worker_incidents_total{kind,transition}` | counter | Incidents `opened` or `resolved`, by kind: `down` (probe results), `slo_burn_fast`, `slo_burn_slow`, `latency_anomaly`, `tls_expiry` |
 | `observatory_worker_rule_runs_total{result}` | counter | Rule loop rounds: `completed`, `skipped` (another worker holds the lock) or `error` |
 | `observatory_worker_rule_run_duration_seconds` | histogram | Duration of completed rule rounds |
 | `observatory_worker_latency_baseline_refreshes_total{result}` | counter | Hourly baseline refreshes: `completed` or `error` |

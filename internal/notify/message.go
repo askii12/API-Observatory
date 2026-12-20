@@ -17,6 +17,7 @@ var kindTitles = map[domain.IncidentKind]string{
 	domain.IncidentKindSLOBurnFast:    "SLO budget burning fast",
 	domain.IncidentKindSLOBurnSlow:    "SLO budget burning",
 	domain.IncidentKindLatencyAnomaly: "Latency anomaly",
+	domain.IncidentKindTLSExpiry:      "TLS certificate expiry",
 }
 
 // message is the human-readable form of a notification shared by Slack and

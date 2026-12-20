@@ -36,7 +36,7 @@ var nextRunAtSQL = `COALESCE((
 var monitorColumns = `
 	m.id, m.name, m.url, m.interval_seconds, m.timeout_ms, m.enabled,
 	m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
-	` + nextRunAtSQL + `, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name`
+	` + nextRunAtSQL + `, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name, m.tls_expiry_days`
 
 // rowScanner is satisfied by *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -61,6 +61,7 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 		&sloTarget,
 		&monitor.Public,
 		nullStringDest{&monitor.PublicName},
+		&monitor.TLSExpiryDays,
 	)
 	monitor.SLOTarget = nil
 	if err == nil && sloTarget.Valid {
@@ -79,9 +80,9 @@ func (r *MonitorRepository) Create(
 		INSERT INTO monitors (
 			name, url, interval_seconds, timeout_ms, enabled,
 			alerts_enabled, failure_threshold, recovery_threshold, slo_target,
-			public, public_name
+			public, public_name, tls_expiry_days
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING
 			id, created_at, created_at, updated_at
 	`
@@ -100,6 +101,7 @@ func (r *MonitorRepository) Create(
 		monitor.SLOTarget,
 		monitor.Public,
 		monitor.PublicName,
+		monitor.TLSExpiryDays,
 	).Scan(
 		&monitor.ID,
 		&monitor.NextRunAt,
@@ -185,8 +187,9 @@ func (r *MonitorRepository) Update(
 			slo_target = $9,
 			public = $10,
 			public_name = $11,
+			tls_expiry_days = $12,
 			updated_at = NOW()
-		WHERE id = $12
+		WHERE id = $13
 		RETURNING ` + monitorColumns
 
 	err := scanMonitor(r.db.QueryRowContext(
@@ -203,6 +206,7 @@ func (r *MonitorRepository) Update(
 		monitor.SLOTarget,
 		monitor.Public,
 		monitor.PublicName,
+		monitor.TLSExpiryDays,
 		monitor.ID,
 	), monitor)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {

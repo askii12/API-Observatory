@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -84,6 +85,7 @@ func (p *HTTPProbe) Check(
 	result.LatencyMs = time.Since(startedAt).Milliseconds()
 	result.CheckedAt = time.Now().UTC()
 	defer response.Body.Close()
+	result.TLSExpiresAt = certificateExpiry(response.TLS)
 
 	// Read at most 64 KiB + 1 byte. The body is not needed for
 	// availability checks, but bounded reading avoids unbounded downloads.
@@ -136,4 +138,33 @@ func withoutURL(err error) error {
 		return urlErr.Err
 	}
 	return err
+}
+
+// certificateExpiry is the earliest NotAfter in the certificate chain a
+// client relies on (ADR-0017): per verified chain the earliest expiry,
+// leaving out the trust anchor, which lives in each client's own store; with
+// several chains (cross-signed intermediates) the latest of those, since a
+// client can build that chain. Nil without TLS or verified chains.
+func certificateExpiry(state *tls.ConnectionState) *time.Time {
+	if state == nil {
+		return nil
+	}
+	var best *time.Time
+	for _, chain := range state.VerifiedChains {
+		certs := chain
+		if len(certs) > 1 {
+			certs = certs[:len(certs)-1]
+		}
+		var earliest *time.Time
+		for _, cert := range certs {
+			if earliest == nil || cert.NotAfter.Before(*earliest) {
+				notAfter := cert.NotAfter.UTC()
+				earliest = &notAfter
+			}
+		}
+		if earliest != nil && (best == nil || earliest.After(*best)) {
+			best = earliest
+		}
+	}
+	return best
 }

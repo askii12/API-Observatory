@@ -81,6 +81,8 @@ GET /api/v1/monitors/{id}/results?limit=10&offset=0
 
 `maintenance` is true for a check made in a maintenance window of its monitor (ADR-0016): set when the check is recorded and never recomputed.
 
+`tls_expires_at` (absent for `http` URLs and checks without a response) is the earliest expiry in the TLS certificate chain the response came over, leaving out the root (ADR-0017).
+
 An existing monitor without probe results returns `200 OK` with an empty `data` array.
 
 **Error responses:**

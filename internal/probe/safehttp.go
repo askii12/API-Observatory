@@ -2,6 +2,8 @@ package probe
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,6 +18,9 @@ import (
 type SafeHTTP struct {
 	resolver    IPResolver
 	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	// rootCAs verifies servers' certificates; nil uses the system roots.
+	// Tests set it.
+	rootCAs *x509.CertPool
 }
 
 func NewSafeHTTP(resolver IPResolver) *SafeHTTP {
@@ -66,6 +71,11 @@ func (s *SafeHTTP) Client(
 				addresses,
 			)
 		},
+	}
+
+	if s.rootCAs != nil {
+		// Only when set: a custom TLS config turns off HTTP/2 by default.
+		transport.TLSClientConfig = &tls.Config{RootCAs: s.rootCAs, MinVersion: tls.VersionTLS12}
 	}
 
 	client := &http.Client{

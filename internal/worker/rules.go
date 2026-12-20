@@ -14,8 +14,8 @@ import (
 	"github.com/askii12/api-observatory/internal/domain"
 )
 
-// RuleInterval is how often the rule loop runs: SLO burn rates (ADR-0009)
-// and latency anomalies (ADR-0010).
+// RuleInterval is how often the rule loop runs: SLO burn rates (ADR-0009),
+// latency anomalies (ADR-0010) and certificate expiry (ADR-0017).
 const RuleInterval = time.Minute
 
 // RuleStore is the database side of the rule loop (postgres.RuleStore).
@@ -27,14 +27,18 @@ type RuleStore interface {
 	BaselinesComputedAt(ctx context.Context) (at time.Time, ok bool, err error)
 	RefreshLatencyBaselines(ctx context.Context, now time.Time) (int, error)
 	ListAnomalyCandidates(ctx context.Context, now time.Time) ([]domain.AnomalyCandidate, error)
+	// ListTLSCandidates lists monitors to check for an expiring
+	// certificate (ADR-0017).
+	ListTLSCandidates(ctx context.Context, now time.Time) ([]domain.TLSCandidate, error)
 	Apply(ctx context.Context, d domain.RuleDecision, at time.Time) (domain.IncidentChange, error)
 	// RefreshDailyChecks recomputes yesterday's and today's daily check
 	// counts for the status page (ADR-0013).
 	RefreshDailyChecks(ctx context.Context, now time.Time) (int, error)
 }
 
-// RuleEvaluator opens and resolves SLO burn-rate (ADR-0009) and latency
-// anomaly (ADR-0010) incidents, and refreshes latency baselines hourly.
+// RuleEvaluator opens and resolves SLO burn-rate (ADR-0009), latency
+// anomaly (ADR-0010) and TLS certificate expiry (ADR-0017) incidents, and
+// refreshes latency baselines hourly.
 // It runs in every worker process; the one holding the lock evaluates and
 // the others skip the round.
 type RuleEvaluator struct {
@@ -149,9 +153,20 @@ func (e *RuleEvaluator) evaluate(ctx context.Context) (err error) {
 		}
 	}
 
+	tlsCandidates, err := e.store.ListTLSCandidates(ctx, now)
+	if err != nil {
+		failed = errors.Join(failed, err)
+	}
+	for _, candidate := range tlsCandidates {
+		if decision := domain.EvaluateTLSExpiry(candidate, now); decision != nil {
+			apply(*decision)
+		}
+	}
+
 	span.SetAttributes(
 		attribute.Int("rules.burn_candidates", len(burn)),
 		attribute.Int("rules.anomaly_candidates", len(anomalies)),
+		attribute.Int("rules.tls_candidates", len(tlsCandidates)),
 		attribute.Int("rules.changes", changes),
 	)
 

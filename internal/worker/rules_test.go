@@ -30,6 +30,9 @@ type fakeRuleStore struct {
 
 	dailyErr       error
 	dailyRefreshes []time.Time
+
+	tls    []domain.TLSCandidate
+	tlsErr error
 }
 
 func (f *fakeRuleStore) TryLock(context.Context) (func(), bool, error) {
@@ -159,6 +162,10 @@ func (f *fakeRuleStore) ListAnomalyCandidates(context.Context, time.Time) ([]dom
 	return f.anomalies, nil
 }
 
+func (f *fakeRuleStore) ListTLSCandidates(context.Context, time.Time) ([]domain.TLSCandidate, error) {
+	return f.tls, f.tlsErr
+}
+
 func TestRuleEvaluatorLatencyAnomalies(t *testing.T) {
 	now := time.Date(2026, 12, 11, 12, 0, 30, 0, time.UTC)
 	slow := 900.0
@@ -255,5 +262,52 @@ func TestRuleEvaluatorRefreshesDailyChecks(t *testing.T) {
 	failing.dailyErr = nil
 	if err := e2.evaluate(context.Background()); err != nil || len(failing.dailyRefreshes) != 1 {
 		t.Errorf("retry: %v, %d refreshes", err, len(failing.dailyRefreshes))
+	}
+}
+
+func TestRuleEvaluatorTLSExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 30, 0, time.UTC)
+	soon := now.Add(5 * 24 * time.Hour)
+	later := now.Add(60 * 24 * time.Hour)
+	store := &fakeRuleStore{tls: []domain.TLSCandidate{
+		{MonitorID: "soon", Enabled: true, AlertsEnabled: true, ExpiryDays: 14, ExpiresAt: &soon},
+		{MonitorID: "renewed", Enabled: true, AlertsEnabled: true, ExpiryDays: 14, ExpiresAt: &later, Open: true},
+		{MonitorID: "fine", Enabled: true, AlertsEnabled: true, ExpiryDays: 14, ExpiresAt: &later},
+	}}
+	e, _ := newTestRuleEvaluator(t, store)
+
+	if err := e.evaluate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]domain.IncidentTransition{}
+	for _, d := range store.applied {
+		if d.Kind != domain.IncidentKindTLSExpiry {
+			t.Errorf("unexpected decision %+v", d)
+		}
+		got[d.MonitorID] = d.Transition
+	}
+	if len(got) != 2 || got["soon"] != domain.IncidentOpened || got["renewed"] != domain.IncidentResolved {
+		t.Errorf("applied = %+v", store.applied)
+	}
+}
+
+func TestRuleEvaluatorTLSListErrorDoesNotStopOthers(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 30, 0, time.UTC)
+	slow := 900.0
+	store := &fakeRuleStore{
+		tlsErr: errors.New("boom"),
+		anomalies: []domain.AnomalyCandidate{{
+			MonitorID: "slow", Enabled: true, AlertsEnabled: true, IntervalSeconds: 60,
+			Baseline:       &domain.LatencyBaseline{MedianMs: 100, MADMs: 5, SampleCount: 1000, ComputedAt: now},
+			RecentMedianMs: &slow, RecentCount: 15,
+		}},
+	}
+	e, _ := newTestRuleEvaluator(t, store)
+
+	if err := e.evaluate(context.Background()); err == nil {
+		t.Fatal("expected the TLS list error")
+	}
+	if len(store.applied) != 1 || store.applied[0].Kind != domain.IncidentKindLatencyAnomaly {
+		t.Errorf("applied = %+v", store.applied)
 	}
 }

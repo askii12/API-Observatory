@@ -53,6 +53,7 @@ function monitor(id: string, name: string): Monitor {
     alerts_enabled: true,
     failure_threshold: 3,
     recovery_threshold: 1,
+    tls_expiry_days: 14,
     slo_target: null,
     public: false,
     public_name: null,

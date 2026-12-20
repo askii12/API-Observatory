@@ -28,7 +28,7 @@ type incidentsResponse struct {
 
 // List serves GET /api/v1/incidents: incidents of all monitors, newest
 // first, optionally filtered by ?status=open|resolved and
-// ?kind=down|slo_burn_fast|slo_burn_slow|latency_anomaly.
+// ?kind=down|slo_burn_fast|slo_burn_slow|latency_anomaly|tls_expiry.
 func (h *IncidentHandler) List(w http.ResponseWriter, r *http.Request) {
 	h.list(w, r, "")
 }
@@ -67,7 +67,7 @@ func (h *IncidentHandler) list(w http.ResponseWriter, r *http.Request, monitorID
 
 	if kind := r.URL.Query().Get("kind"); kind != "" {
 		if !slices.Contains(domain.IncidentKinds, domain.IncidentKind(kind)) {
-			writeError(w, http.StatusBadRequest, "kind must be down, slo_burn_fast, slo_burn_slow or latency_anomaly")
+			writeError(w, http.StatusBadRequest, "kind must be down, slo_burn_fast, slo_burn_slow, latency_anomaly or tls_expiry")
 			return
 		}
 		filter.Kind = domain.IncidentKind(kind)

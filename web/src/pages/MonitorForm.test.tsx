@@ -16,6 +16,7 @@ const existing: Monitor = {
   alerts_enabled: false,
   failure_threshold: 5,
   recovery_threshold: 2,
+  tls_expiry_days: 7,
   slo_target: null,
   public: false,
   public_name: null,
@@ -49,9 +50,10 @@ describe("validateMonitor", () => {
       timeout_ms: 30001,
       failure_threshold: 0,
       recovery_threshold: Number.NaN,
+      tls_expiry_days: 366,
     });
     expect(Object.keys(errors).sort()).toEqual(
-      ["failure_threshold", "interval_seconds", "name", "recovery_threshold", "timeout_ms", "url"].sort(),
+      ["failure_threshold", "interval_seconds", "name", "recovery_threshold", "timeout_ms", "tls_expiry_days", "url"].sort(),
     );
     expect(validateMonitor({ ...DEFAULTS, name: "x".repeat(121), url: "https://a.example" }).name).toBeDefined();
     expect(validateMonitor({ ...DEFAULTS, name: "x", url: "example.com" }).url).toBeDefined();
@@ -185,6 +187,7 @@ describe("monitor management", () => {
       alerts_enabled: false,
       failure_threshold: 5,
       recovery_threshold: 2,
+      tls_expiry_days: 7,
       slo_target: null,
       public: false,
       public_name: null,

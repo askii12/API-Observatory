@@ -30,15 +30,24 @@ type Monitor struct {
 	SLOTarget *float64 `json:"slo_target"`
 	// Public monitors are shown on the public status page (ADR-0013),
 	// under PublicName when set, else Name.
-	Public     bool      `json:"public"`
-	PublicName *string   `json:"public_name"`
-	NextRunAt  time.Time `json:"next_run_at"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Public     bool    `json:"public"`
+	PublicName *string `json:"public_name"`
+	// TLSExpiryDays opens a tls_expiry incident when the certificate expires
+	// within this many days; 0 turns it off (ADR-0017).
+	TLSExpiryDays int       `json:"tls_expiry_days"`
+	NextRunAt     time.Time `json:"next_run_at"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // MaxPublicNameLength bounds Monitor.PublicName, in characters.
 const MaxPublicNameLength = 100
+
+// TLS expiry warning limits (ADR-0017). The database enforces the same.
+const (
+	DefaultTLSExpiryDays = 14
+	MaxTLSExpiryDays     = 365
+)
 
 // ErrNotFound is returned when the requested entity does not exist. Repositories
 // return it (possibly wrapped) instead of storage-specific errors such as

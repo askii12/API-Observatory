@@ -23,4 +23,8 @@ type ProbeResult struct {
 	// monitor (ADR-0016); such checks count neither for nor against
 	// availability and the SLO.
 	Maintenance bool `json:"maintenance"`
+	// TLSExpiresAt is the earliest expiry in the certificate chain the check
+	// was served over (ADR-0017); nil for http and for checks without a
+	// response.
+	TLSExpiresAt *time.Time `json:"tls_expires_at,omitempty"`
 }

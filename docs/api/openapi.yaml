@@ -1541,6 +1541,7 @@ components:
         - alerts_enabled
         - failure_threshold
         - recovery_threshold
+        - tls_expiry_days
         - slo_target
         - public
         - public_name
@@ -1572,6 +1573,8 @@ components:
           $ref: "#/components/schemas/FailureThreshold"
         recovery_threshold:
           $ref: "#/components/schemas/RecoveryThreshold"
+        tls_expiry_days:
+          $ref: "#/components/schemas/TLSExpiryDays"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1612,6 +1615,8 @@ components:
           $ref: "#/components/schemas/FailureThreshold"
         recovery_threshold:
           $ref: "#/components/schemas/RecoveryThreshold"
+        tls_expiry_days:
+          $ref: "#/components/schemas/TLSExpiryDays"
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1641,6 +1646,10 @@ components:
           $ref: "#/components/schemas/FailureThreshold"
         recovery_threshold:
           $ref: "#/components/schemas/RecoveryThreshold"
+        tls_expiry_days:
+          allOf:
+            - $ref: "#/components/schemas/TLSExpiryDays"
+          description: Omitted keeps the current value.
         slo_target:
           allOf:
             - $ref: "#/components/schemas/SLOTarget"
@@ -1654,6 +1663,15 @@ components:
           allOf:
             - $ref: "#/components/schemas/PublicName"
           description: Omitted keeps the current value; null or blank clears it.
+
+    TLSExpiryDays:
+      type: integer
+      minimum: 0
+      maximum: 365
+      default: 14
+      description: |
+        Open a `tls_expiry` incident when the TLS certificate expires within
+        this many days (ADR-0017); 0 turns it off. Ignored for `http` URLs.
 
     Public:
       type: boolean
@@ -1928,6 +1946,13 @@ components:
             The check ran in a maintenance window of its monitor (ADR-0016),
             so it counts neither for nor against availability and the SLO.
             Set when recorded; later changes to windows do not change it.
+        tls_expires_at:
+          type: string
+          format: date-time
+          description: |
+            The earliest expiry in the TLS certificate chain the response came
+            over, leaving out the root (ADR-0017). Absent for `http` URLs and
+            for checks without a response, an invalid certificate included.
 
     MaintenanceWindow:
       type: object
@@ -2074,7 +2099,7 @@ components:
 
     IncidentKind:
       type: string
-      enum: [down, slo_burn_fast, slo_burn_slow, latency_anomaly]
+      enum: [down, slo_burn_fast, slo_burn_slow, latency_anomaly, tls_expiry]
       description: |
         The rule that opened the incident. `down`: `failure_threshold`
         consecutive failed probes (ADR-0004). `slo_burn_fast` and
@@ -2084,6 +2109,9 @@ components:
         `latency_anomaly`: the median latency of recent successful checks is
         at least 6σ, 1.5 times and 100 ms above its 7-day baseline; it resolves
         below 3σ, 1.25 times or 50 ms (ADR-0010).
+        `tls_expiry`: the TLS certificate seen by the latest checks expires
+        within `tls_expiry_days`; it resolves once a later certificate is
+        beyond it (ADR-0017).
 
     IncidentPage:
       type: object

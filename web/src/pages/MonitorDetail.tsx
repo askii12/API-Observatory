@@ -182,6 +182,10 @@ export function MonitorDetail() {
       )}
 
       <MaintenanceNotice windows={(maintenance.data?.data ?? []).filter((w) => w.state !== "ended")} />
+      <CertificateNotice
+        expiresAt={results.find((result) => result.tls_expires_at)?.tls_expires_at}
+        thresholdDays={monitor.tls_expiry_days}
+      />
 
       {monitor.slo_target !== null && <SLOCard monitorId={monitor.id} />}
 
@@ -337,5 +341,33 @@ function MaintenanceNotice({ windows }: { windows: MaintenanceWindow[] }) {
       </ul>
       <p className="muted">No incident opens while a window is active; its checks are not counted in availability.</p>
     </div>
+  );
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// CertificateNotice shows when the TLS certificate seen by the latest check
+// that recorded one expires (ADR-0017), highlighted within the monitor's
+// warning threshold.
+export function CertificateNotice({
+  expiresAt,
+  thresholdDays,
+  now = new Date(),
+}: {
+  expiresAt: string | undefined;
+  thresholdDays: number;
+  now?: Date;
+}) {
+  if (!expiresAt) return null;
+  const left = new Date(expiresAt).getTime() - now.getTime();
+  const days = Math.floor(left / DAY_MS);
+  const expiring = thresholdDays > 0 && left <= thresholdDays * DAY_MS;
+  const when = days < 1 ? "in less than a day" : `in ${plural(days, "day")}`;
+  return (
+    <p className={`notice certificate${expiring ? " expiring" : ""}`} role="status">
+      {left <= 0
+        ? `Certificate expired ${formatDateTime(expiresAt)}`
+        : `Certificate expires ${formatDateTime(expiresAt)} (${when})`}
+    </p>
   );
 }

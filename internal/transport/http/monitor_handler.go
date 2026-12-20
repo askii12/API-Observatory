@@ -52,6 +52,8 @@ type alertFields struct {
 	AlertsEnabled     *bool `json:"alerts_enabled"`
 	FailureThreshold  *int  `json:"failure_threshold"`
 	RecoveryThreshold *int  `json:"recovery_threshold"`
+	// TLSExpiryDays: ADR-0017.
+	TLSExpiryDays *int `json:"tls_expiry_days"`
 }
 
 // apply sets the fields that were given on monitor.
@@ -65,10 +67,14 @@ func (a alertFields) apply(monitor *domain.Monitor) {
 	if a.RecoveryThreshold != nil {
 		monitor.RecoveryThreshold = *a.RecoveryThreshold
 	}
+	if a.TLSExpiryDays != nil {
+		monitor.TLSExpiryDays = *a.TLSExpiryDays
+	}
 }
 
 func (a alertFields) complete() bool {
-	return a.AlertsEnabled != nil && a.FailureThreshold != nil && a.RecoveryThreshold != nil
+	return a.AlertsEnabled != nil && a.FailureThreshold != nil && a.RecoveryThreshold != nil &&
+		a.TLSExpiryDays != nil
 }
 
 // publicFields put a monitor on the public status page (ADR-0013). Like
@@ -142,6 +148,10 @@ func (o *optionalNumber) UnmarshalJSON(data []byte) error {
 
 func validSLOTarget(target *float64) bool {
 	return target == nil || domain.ValidSLOTarget(*target)
+}
+
+func validTLSExpiryDays(days int) bool {
+	return days >= 0 && days <= domain.MaxTLSExpiryDays
 }
 
 func validThreshold(value int) bool {
@@ -254,13 +264,14 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 		AlertsEnabled:     true,
 		FailureThreshold:  domain.DefaultFailureThreshold,
 		RecoveryThreshold: domain.DefaultRecoveryThreshold,
+		TLSExpiryDays:     domain.DefaultTLSExpiryDays,
 		SLOTarget:         req.SLOTarget.Value,
 	}
 	req.alertFields.apply(monitor)
 	publicOK := req.publicFields.apply(monitor)
 
 	if !publicOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
-		!validSLOTarget(monitor.SLOTarget) {
+		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
 	}
@@ -348,6 +359,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		monitor.AlertsEnabled = current.AlertsEnabled
 		monitor.FailureThreshold = current.FailureThreshold
 		monitor.RecoveryThreshold = current.RecoveryThreshold
+		monitor.TLSExpiryDays = current.TLSExpiryDays
 		monitor.SLOTarget = current.SLOTarget
 		monitor.Public = current.Public
 		monitor.PublicName = current.PublicName
@@ -358,7 +370,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !req.publicFields.apply(monitor) || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
-		!validSLOTarget(monitor.SLOTarget) {
+		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
 	}

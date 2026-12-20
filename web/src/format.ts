@@ -49,6 +49,7 @@ const INCIDENT_KINDS: Record<IncidentKind, string> = {
   slo_burn_fast: "SLO burn, fast",
   slo_burn_slow: "SLO burn, slow",
   latency_anomaly: "Latency anomaly",
+  tls_expiry: "TLS certificate expiry",
 };
 
 export function formatIncidentKind(kind: IncidentKind): string {
