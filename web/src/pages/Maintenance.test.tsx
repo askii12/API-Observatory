@@ -60,6 +60,7 @@ function monitor(id: string, name: string): Monitor {
     headers: [],
     tags: [],
     status_group: null,
+    reminder_minutes: 0,
     slo_target: null,
     public: false,
     public_name: null,

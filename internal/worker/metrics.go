@@ -25,6 +25,7 @@ type Metrics struct {
 	baselineDuration  prometheus.Histogram
 	dailyRefreshes    *prometheus.CounterVec
 	suppressed        *prometheus.CounterVec
+	reminders         prometheus.Counter
 	info              *prometheus.GaugeVec
 }
 
@@ -103,6 +104,12 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Help:      "Duration of probes, including DNS resolution; bounded by the monitor timeout (at most 30s).",
 			Buckets:   []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30},
 		}),
+		reminders: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: subsystem,
+			Name:      "incident_reminders_total",
+			Help:      "Reminders queued for open, unacknowledged down incidents (ADR-0023), one per incident whatever the number of channels.",
+		}),
 		incidents: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
 			Subsystem: subsystem,
@@ -174,6 +181,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	if registerer != nil {
 		registerer.MustRegister(
 			m.claimed,
+			m.reminders,
 			m.info,
 			m.claimErrors,
 			m.failures,

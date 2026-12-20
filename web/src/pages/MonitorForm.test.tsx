@@ -23,6 +23,7 @@ const existing: Monitor = {
   headers: [{ name: "Authorization" }, { name: "X-Tenant" }],
   tags: [],
   status_group: null,
+  reminder_minutes: 0,
   slo_target: null,
   public: false,
   public_name: null,
@@ -129,6 +130,8 @@ describe("tags", () => {
       expect(validateMonitor({ ...valid, tags }).tags, tags.join()).toBeDefined();
     }
     expect(validateMonitor({ ...valid, status_group: "g".repeat(61) }).status_group).toBeDefined();
+    for (const minutes of [0, 15, 1440]) expect(validateMonitor({ ...valid, reminder_minutes: minutes }).reminder_minutes).toBeUndefined();
+    for (const minutes of [14, 1441, -1, 1.5]) expect(validateMonitor({ ...valid, reminder_minutes: minutes }).reminder_minutes).toBeDefined();
   });
 });
 
@@ -287,6 +290,7 @@ describe("monitor management", () => {
       headers: [{ name: "Authorization" }, { name: "Accept", value: "application/json" }],
       tags: [],
       status_group: null,
+      reminder_minutes: 0,
       slo_target: null,
       public: false,
       public_name: null,

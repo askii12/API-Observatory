@@ -211,7 +211,7 @@ func newRouter(
 		monitorRepo,
 		analyticsRepo,
 	)
-	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo)
+	incidentHandler := httptransport.NewIncidentHandler(monitorRepo, incidentRepo, auditor)
 	sloHandler := httptransport.NewSLOHandler(monitorRepo, sloRepo)
 	locationHandler := httptransport.NewLocationHandler(monitorRepo)
 	summaryHandler := httptransport.NewSummaryHandler(incidentRepo, summarizer)
@@ -264,6 +264,7 @@ func newRouter(
 	route("GET /api/v1/monitors/{id}/locations", viewer, locationHandler.List)
 	route("GET /api/v1/monitors/{id}/incidents", viewer, incidentHandler.ListByMonitor)
 	route("GET /api/v1/incidents", viewer, incidentHandler.List)
+	route("POST /api/v1/incidents/{id}/acknowledge", admin, incidentHandler.Acknowledge)
 	route("POST /api/v1/incidents/{id}/summary", admin, summaryHandler.Create)
 
 	// Maintenance windows (ADR-0016).

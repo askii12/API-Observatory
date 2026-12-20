@@ -189,3 +189,51 @@ func (s *RuleStore) Apply(ctx context.Context, d domain.RuleDecision, at time.Ti
 	}
 	return change, nil
 }
+
+// QueueReminders queues a reminder for every open, unacknowledged down
+// incident whose monitor has reminders on and alerts on, is not in an
+// active maintenance window, and whose last reminder (or opening) is at
+// least reminder_minutes before now (ADR-0023). One statement: the
+// incidents are counted, and each gets one outbox row per enabled channel
+// numbered by its new reminder_count. It returns how many incidents were
+// reminded and how many notifications were queued.
+func (s *RuleStore) QueueReminders(ctx context.Context, now time.Time) (incidents, notifications int, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		WITH due AS (
+			SELECT i.id
+			FROM incidents AS i
+			JOIN monitors AS m ON m.id = i.monitor_id
+			WHERE i.kind = 'down'
+			  AND i.resolved_at IS NULL
+			  AND i.acknowledged_at IS NULL
+			  AND m.alerts_enabled
+			  AND m.reminder_minutes > 0
+			  AND COALESCE(i.reminded_at, i.opened_at) + make_interval(mins => m.reminder_minutes) <= $1
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM maintenance_window_monitors AS wm
+				JOIN maintenance_windows AS w ON w.id = wm.window_id
+				WHERE wm.monitor_id = m.id AND w.starts_at <= $1 AND w.ends_at > $1
+			  )
+			FOR UPDATE OF i SKIP LOCKED
+		), reminded AS (
+			UPDATE incidents AS i
+			SET reminded_at = $1, reminder_count = i.reminder_count + 1
+			FROM due
+			WHERE i.id = due.id
+			RETURNING i.id, i.reminder_count
+		), queued AS (
+			INSERT INTO notifications (incident_id, channel_id, event, sequence)
+			SELECT r.id, c.id, 'reminder', r.reminder_count
+			FROM reminded AS r
+			CROSS JOIN notification_channels AS c
+			WHERE c.enabled
+			RETURNING 1
+		)
+		SELECT (SELECT COUNT(*) FROM reminded), (SELECT COUNT(*) FROM queued)
+	`, now).Scan(&incidents, &notifications)
+	if err != nil {
+		return 0, 0, fmt.Errorf("queue reminders: %w", err)
+	}
+	return incidents, notifications, nil
+}

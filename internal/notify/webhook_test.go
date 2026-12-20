@@ -239,3 +239,27 @@ func TestSendPayloadKeys(t *testing.T) {
 		t.Error("payload contains the AI summary")
 	}
 }
+
+func TestSendReminderCarriesItsNumber(t *testing.T) {
+	server, requests := newReceiver(t, http.StatusOK)
+	d := testDelivery(server.URL)
+	if err := NewWebhookSender(plainClient, time.Second).Send(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if body := (<-requests).body; strings.Contains(string(body), "reminder_count") {
+		t.Errorf("opened payload has reminder_count: %s", body)
+	}
+
+	d.Event, d.Sequence = domain.NotificationEventReminder, 3
+	if err := NewWebhookSender(plainClient, time.Second).Send(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	got := <-requests
+	var payload Payload
+	if err := json.Unmarshal(got.body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if got.header.Get(HeaderEvent) != "reminder" || payload.Event != "reminder" || payload.ReminderCount != 3 || payload.Incident == nil {
+		t.Errorf("reminder payload = %s", got.body)
+	}
+}

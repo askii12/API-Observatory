@@ -56,6 +56,11 @@ func (a *Auditor) created(r *http.Request, target domain.AuditTargetType, id, na
 	a.record(r, domain.AuditAction(target, domain.AuditCreate), target, id, name, nil)
 }
 
+// acknowledged records that an incident was acknowledged (ADR-0023).
+func (a *Auditor) acknowledged(r *http.Request, incident *domain.Incident, name string) {
+	a.record(r, domain.AuditAction(domain.AuditTargetIncident, domain.AuditAcknowledge), domain.AuditTargetIncident, incident.ID, name, nil)
+}
+
 func (a *Auditor) deleted(r *http.Request, target domain.AuditTargetType, id, name string) {
 	a.record(r, domain.AuditAction(target, domain.AuditDelete), target, id, name, nil)
 }

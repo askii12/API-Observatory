@@ -42,6 +42,9 @@ type Payload struct {
 	SentAt     time.Time        `json:"sent_at"`
 	Monitor    *PayloadMonitor  `json:"monitor"`
 	Incident   *PayloadIncident `json:"incident"`
+	// ReminderCount is the reminder's number, from 1, on reminder events
+	// only (ADR-0023).
+	ReminderCount int `json:"reminder_count,omitempty"`
 }
 
 type PayloadMonitor struct {
@@ -112,6 +115,9 @@ func (s *WebhookSender) Send(ctx context.Context, d domain.NotificationDelivery)
 	if d.Event != domain.NotificationEventTest {
 		payload.Incident = payloadIncident(d.Incident)
 		payload.Monitor = &PayloadMonitor{ID: d.Incident.MonitorID, Name: d.MonitorName}
+	}
+	if d.Event == domain.NotificationEventReminder {
+		payload.ReminderCount = d.Sequence
 	}
 
 	body, err := json.Marshal(payload)

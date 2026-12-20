@@ -5,6 +5,7 @@ import { monitorInput, type MaintenanceWindow } from "../api/types";
 import { useAuth } from "../auth";
 import { AvailabilityChart, LatencyChart } from "../components/charts";
 import { SLOCard } from "../components/SLOCard";
+import { Acknowledgement } from "../components/Acknowledgement";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { monitorState, StatusBadge } from "../components/StatusBadge";
 import { formatDateTime, formatDuration, formatIncidentKind, formatMs, formatPercent, formatRelative } from "../format";
@@ -264,7 +265,10 @@ export function MonitorDetail() {
                   <td>{formatIncidentKind(incident.kind)}</td>
                   <td>{formatDateTime(incident.opened_at)}</td>
                   <td>{formatDuration(incident.opened_at, incident.resolved_at)}</td>
-                  <td>{incident.resolved_at ? "Resolved" : <strong>Open</strong>}</td>
+                  <td>
+                    {incident.resolved_at ? "Resolved" : <strong>Open</strong>}{" "}
+                    <Acknowledgement incident={incident} onAcknowledged={overview.reload} />
+                  </td>
                   <td className="error-text">{incident.last_error ?? "–"}</td>
                 </tr>
                 {(incident.summary || role === "admin") && (

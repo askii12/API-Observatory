@@ -63,10 +63,10 @@ func (o *NotificationOutbox) ClaimDue(
 				lease_expires_at = NOW() + ($3 * INTERVAL '1 microsecond')
 			FROM due
 			WHERE n.id = due.id
-			RETURNING n.id, n.event, n.attempts, n.channel_id, n.incident_id, n.next_attempt_at
+			RETURNING n.id, n.event, n.attempts, n.channel_id, n.incident_id, n.next_attempt_at, n.sequence, n.created_at
 		)
 		SELECT
-			claimed.id, claimed.event, claimed.attempts,
+			claimed.id, claimed.event, claimed.attempts, claimed.sequence, claimed.created_at,
 			c.id, c.type, COALESCE(c.url, ''), COALESCE(c.secret, ''), array_to_json(c.recipients)::text,
 			i.id, i.monitor_id, i.kind, i.opened_at, i.resolved_at, i.failure_count, i.last_error,
 			m.name
@@ -91,7 +91,7 @@ func (o *NotificationOutbox) ClaimDue(
 		var recipients sql.NullString
 
 		if err := rows.Scan(
-			&d.ID, &d.Event, &d.Attempts,
+			&d.ID, &d.Event, &d.Attempts, &d.Sequence, &d.QueuedAt,
 			&d.ChannelID, &d.ChannelType, &d.ChannelURL, &d.ChannelSecret, &recipients,
 			&d.Incident.ID, &d.Incident.MonitorID, &d.Incident.Kind, &d.Incident.OpenedAt, &resolvedAt,
 			&d.Incident.FailureCount, &lastError,

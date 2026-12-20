@@ -26,11 +26,12 @@ const (
 	AuditTargetNotificationChannel AuditTargetType = "notification_channel"
 	AuditTargetMaintenanceWindow   AuditTargetType = "maintenance_window"
 	AuditTargetAPIKey              AuditTargetType = "api_key"
+	AuditTargetIncident            AuditTargetType = "incident"
 )
 
 func (t AuditTargetType) Valid() bool {
 	switch t {
-	case AuditTargetMonitor, AuditTargetNotificationChannel, AuditTargetMaintenanceWindow, AuditTargetAPIKey:
+	case AuditTargetMonitor, AuditTargetNotificationChannel, AuditTargetMaintenanceWindow, AuditTargetAPIKey, AuditTargetIncident:
 		return true
 	}
 	return false
@@ -43,6 +44,8 @@ const (
 	AuditCreate AuditVerb = "create"
 	AuditUpdate AuditVerb = "update"
 	AuditDelete AuditVerb = "delete"
+	// AuditAcknowledge applies to incidents only (ADR-0023).
+	AuditAcknowledge AuditVerb = "acknowledge"
 )
 
 // AuditAction names an event, such as "monitor.update".
@@ -53,6 +56,9 @@ func AuditAction(target AuditTargetType, verb AuditVerb) string {
 // ValidAuditAction reports whether action is one an event can have. API
 // keys are never updated.
 func ValidAuditAction(action string) bool {
+	if action == AuditAction(AuditTargetIncident, AuditAcknowledge) {
+		return true
+	}
 	for _, target := range []AuditTargetType{
 		AuditTargetMonitor, AuditTargetNotificationChannel, AuditTargetMaintenanceWindow, AuditTargetAPIKey,
 	} {

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -82,12 +83,14 @@ func (r *IncidentRepository) List(
 
 // incidentColumns lists the columns scanIncident reads, in its order.
 const incidentColumns = `id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error,
-		summary, summary_model, summary_created_at`
+		summary, summary_model, summary_created_at,
+		acknowledged_at, acknowledged_by_key_id, acknowledged_by_name, reminded_at, reminder_count`
 
 func scanIncident(row rowScanner, incident *domain.Incident) error {
 	var (
-		resolvedAt, summaryAt         sql.NullTime
-		lastError, summary, summaryBy sql.NullString
+		resolvedAt, summaryAt, ackAt, remindedAt sql.NullTime
+		lastError, summary, summaryBy            sql.NullString
+		ackKeyID, ackName                        sql.NullString
 	)
 	if err := row.Scan(
 		&incident.ID,
@@ -100,6 +103,11 @@ func scanIncident(row rowScanner, incident *domain.Incident) error {
 		&summary,
 		&summaryBy,
 		&summaryAt,
+		&ackAt,
+		&ackKeyID,
+		&ackName,
+		&remindedAt,
+		&incident.ReminderCount,
 	); err != nil {
 		return err
 	}
@@ -108,6 +116,12 @@ func scanIncident(row rowScanner, incident *domain.Incident) error {
 	incident.Summary = nullString(summary)
 	incident.SummaryModel = nullString(summaryBy)
 	incident.SummaryCreatedAt = nullTime(summaryAt)
+	incident.AcknowledgedAt = nullTime(ackAt)
+	incident.AcknowledgedBy = nil
+	if ackKeyID.Valid {
+		incident.AcknowledgedBy = &domain.IncidentAcknowledger{KeyID: ackKeyID.String, Name: ackName.String}
+	}
+	incident.RemindedAt = nullTime(remindedAt)
 	return nil
 }
 
@@ -123,4 +137,38 @@ func nullString(s sql.NullString) *string {
 		return nil
 	}
 	return &s.String
+}
+
+// Acknowledge records who took an open incident (ADR-0023). The update
+// only touches an open, unacknowledged incident; when it changes nothing,
+// a read tells already acknowledged from resolved and missing.
+func (r *IncidentRepository) Acknowledge(ctx context.Context, id string, by domain.IncidentAcknowledger, at time.Time) (*domain.Incident, bool, error) {
+	var incident domain.Incident
+	err := scanIncident(r.db.QueryRowContext(ctx, `
+		UPDATE incidents
+		SET acknowledged_at = $2, acknowledged_by_key_id = $3, acknowledged_by_name = $4
+		WHERE id = $1 AND resolved_at IS NULL AND acknowledged_at IS NULL
+		RETURNING `+incidentColumns,
+		id, at, by.KeyID, by.Name,
+	), &incident)
+	if err == nil {
+		return &incident, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) && !isInvalidID(err) {
+		return nil, false, fmt.Errorf("acknowledge incident: %w", err)
+	}
+	if isInvalidID(err) {
+		return nil, false, fmt.Errorf("incident %s: %w", id, domain.ErrNotFound)
+	}
+
+	err = scanIncident(r.db.QueryRowContext(ctx, `SELECT `+incidentColumns+` FROM incidents WHERE id = $1`, id), &incident)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, false, fmt.Errorf("incident %s: %w", id, domain.ErrNotFound)
+	case err != nil:
+		return nil, false, fmt.Errorf("get incident: %w", err)
+	case incident.ResolvedAt != nil:
+		return nil, false, domain.ErrIncidentResolved
+	}
+	return &incident, false, nil
 }

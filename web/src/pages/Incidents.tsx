@@ -1,10 +1,11 @@
 import { Link } from "react-router";
+import { Acknowledgement } from "../components/Acknowledgement";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { formatDateTime, formatDuration, formatIncidentKind } from "../format";
 import { useApi } from "../useApi";
 
 export function Incidents() {
-  const { data, error, loading } = useApi(async (client, signal) => {
+  const { data, error, loading, reload } = useApi(async (client, signal) => {
     const [open, monitors] = await Promise.all([
       client.listOpenIncidents(signal),
       client.listMonitors(signal),
@@ -28,6 +29,7 @@ export function Incidents() {
               <th>Opened</th>
               <th>Duration</th>
               <th>Last error</th>
+              <th>Acknowledged</th>
             </tr>
           </thead>
           <tbody>
@@ -40,6 +42,9 @@ export function Incidents() {
                 <td>{formatDateTime(incident.opened_at)}</td>
                 <td>{formatDuration(incident.opened_at, incident.resolved_at)}</td>
                 <td className="error-text">{incident.last_error ?? "–"}</td>
+                <td>
+                  <Acknowledgement incident={incident} onAcknowledged={reload} />
+                </td>
               </tr>
             ))}
           </tbody>

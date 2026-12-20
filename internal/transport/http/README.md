@@ -81,6 +81,8 @@ GET /api/v1/monitors/{id}/results?limit=10&offset=0
 
 `maintenance` is true for a check made in a maintenance window of its monitor (ADR-0016): set when the check is recorded and never recomputed.
 
+`POST /api/v1/incidents/{id}/acknowledge` (admin) records the key that took an open incident and stops its reminders (ADR-0023); a second call returns it unchanged and a resolved incident is a `409`. Only the first acknowledgement is audited, as `incident.acknowledge`. Monitors have `reminder_minutes`, 0 or 15 to 1440, kept when omitted on update like the alert fields.
+
 Monitors have `tags` and `status_group` (ADR-0022). Tags are validated by `domain.NormalizeTags` and returned sorted; `GET /api/v1/monitors?tag=a&tag=b` returns the monitors with every tag, and an invalid tag is a `400`, since it can never match. `GET /api/v1/monitor-tags` lists the tags in use with their counts. Only the group reaches the public status page.
 
 Monitors have `method` (`GET` or `HEAD`, which cannot be combined with `body_contains`) and `headers` (ADR-0021). Header values are write-only: responses list `{"name": ...}` only, as `domain.RequestHeader` never serializes its value. On update an omitted `headers` keeps them all; a list replaces them, and an entry without `value` keeps the stored value of that name; `[]` or `null` removes all. The audit log lists `headers` when names changed or any value was sent.

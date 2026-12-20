@@ -24,6 +24,7 @@ const monitor: Monitor = {
   headers: [],
   tags: [],
   status_group: null,
+  reminder_minutes: 0,
   slo_target: 99.5,
   public: false,
   public_name: null,

@@ -64,6 +64,11 @@ func newMessage(d domain.NotificationDelivery, dashboardURL string) message {
 		m.Title = "Resolved"
 		m.Lines = append(m.Lines, "Incident: "+kind+".")
 	}
+	if d.Event == domain.NotificationEventReminder {
+		// Only down incidents remind (ADR-0023).
+		m.Title = "Still " + strings.ToLower(kind)
+		m.Lines = append(m.Lines, fmt.Sprintf("Open for %s, not acknowledged (reminder %d).", formatDuration(d.QueuedAt.Sub(in.OpenedAt)), d.Sequence))
+	}
 	m.Lines = append(m.Lines, "Opened: "+formatTime(in.OpenedAt)+".")
 	if in.ResolvedAt != nil {
 		m.Lines = append(m.Lines, fmt.Sprintf("Resolved: %s, after %s.", formatTime(*in.ResolvedAt), in.ResolvedAt.Sub(in.OpenedAt).Round(time.Second)))
@@ -78,6 +83,19 @@ func newMessage(d domain.NotificationDelivery, dashboardURL string) message {
 		m.Link = strings.TrimRight(dashboardURL, "/") + "/monitors/" + in.MonitorID
 	}
 	return m
+}
+
+// formatDuration writes a duration in hours and minutes: "1 h 15 min",
+// "45 min".
+func formatDuration(d time.Duration) string {
+	minutes := int(d.Round(time.Minute) / time.Minute)
+	switch {
+	case minutes < 60:
+		return fmt.Sprintf("%d min", minutes)
+	case minutes%60 == 0:
+		return fmt.Sprintf("%d h", minutes/60)
+	}
+	return fmt.Sprintf("%d h %d min", minutes/60, minutes%60)
 }
 
 func formatTime(t time.Time) string {

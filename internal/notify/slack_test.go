@@ -97,6 +97,13 @@ func TestNewMessage(t *testing.T) {
 		t.Errorf("error not bounded to one line: %d bytes", len(m.Error))
 	}
 
+	reminder := testDelivery("https://x")
+	reminder.Event, reminder.Incident.Kind, reminder.Sequence = domain.NotificationEventReminder, domain.IncidentKindDown, 2
+	reminder.QueuedAt = reminder.Incident.OpenedAt.Add(75 * time.Minute)
+	if m := newMessage(reminder, ""); m.Summary() != "Still down: API" || !strings.Contains(strings.Join(m.Lines, " "), "Open for 1 h 15 min, not acknowledged (reminder 2).") {
+		t.Errorf("reminder = %+v", m)
+	}
+
 	if m := newMessage(domain.NotificationDelivery{Event: domain.NotificationEventTest}, "https://o.example/"); m.Summary() != "Test notification" || m.Link != "https://o.example" {
 		t.Errorf("test = %+v", m)
 	}
@@ -125,3 +132,17 @@ func TestChannelSenderRoutesByType(t *testing.T) {
 type senderFunc func(context.Context, domain.NotificationDelivery) error
 
 func (f senderFunc) Send(ctx context.Context, d domain.NotificationDelivery) error { return f(ctx, d) }
+
+func TestFormatDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		45 * time.Minute:                "45 min",
+		time.Hour:                       "1 h",
+		75*time.Minute + 20*time.Second: "1 h 15 min",
+		26 * time.Hour:                  "26 h",
+		29 * time.Second:                "0 min",
+	} {
+		if got := formatDuration(d); got != want {
+			t.Errorf("formatDuration(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

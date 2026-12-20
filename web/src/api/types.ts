@@ -24,6 +24,9 @@ export interface Monitor {
   // Internal labels, sorted; and the public status page heading (ADR-0022).
   tags: string[];
   status_group: string | null;
+  // Repeats the notification of an open down incident this often until it
+  // is acknowledged; 0 is off (ADR-0023).
+  reminder_minutes: number;
   // Availability objective in percent (ADR-0008); null for no SLO.
   slo_target: number | null;
   // Shown on the public status page (ADR-0013), as public_name when set.
@@ -72,6 +75,11 @@ export interface Incident {
   summary: string | null;
   summary_model: string | null;
   summary_created_at: string | null;
+  // Acknowledgement and reminders (ADR-0023).
+  acknowledged_at: string | null;
+  acknowledged_by: { key_id: string; name: string } | null;
+  reminded_at: string | null;
+  reminder_count: number;
 }
 
 export interface Page<T> {
@@ -141,6 +149,7 @@ export interface MonitorInput {
   headers: HeaderInput[];
   tags: string[];
   status_group: string | null;
+  reminder_minutes: number;
   slo_target: number | null;
   public: boolean;
   public_name: string | null;
@@ -170,6 +179,7 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     headers,
     tags,
     status_group,
+    reminder_minutes,
     slo_target,
     public: isPublic,
     public_name,
@@ -190,6 +200,7 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     headers: headers.map(({ name }) => ({ name })),
     tags,
     status_group,
+    reminder_minutes,
     slo_target,
     public: isPublic,
     public_name,

@@ -16,6 +16,7 @@ export const LIMITS = {
   timeout: [500, 30000],
   threshold: [1, 100],
   tlsExpiryDays: [0, 365],
+  reminderMinutes: [15, 1440],
   statusCode: [100, 599],
   statusCodes: 10,
   bodyContains: 256,
@@ -49,6 +50,7 @@ export const DEFAULTS: MonitorInput = {
   failure_threshold: 3,
   recovery_threshold: 1,
   tls_expiry_days: 14,
+  reminder_minutes: 0,
   expected_status_codes: [],
   body_contains: null,
   method: "GET",
@@ -173,6 +175,9 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (!inRange(input.failure_threshold, LIMITS.threshold)) errors.failure_threshold = "From 1 to 100.";
   if (!inRange(input.recovery_threshold, LIMITS.threshold)) errors.recovery_threshold = "From 1 to 100.";
   if (!inRange(input.tls_expiry_days, LIMITS.tlsExpiryDays)) errors.tls_expiry_days = "From 0 to 365 days; 0 turns it off.";
+  if (input.reminder_minutes !== 0 && !inRange(input.reminder_minutes, LIMITS.reminderMinutes)) {
+    errors.reminder_minutes = "0, or from 15 to 1440 minutes.";
+  }
   if (
     !input.expected_status_codes.every((code) => inRange(code, LIMITS.statusCode)) ||
     new Set(input.expected_status_codes).size > LIMITS.statusCodes
@@ -284,7 +289,9 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
     </div>
   );
 
-  const number = (key: "interval_seconds" | "timeout_ms" | "failure_threshold" | "recovery_threshold" | "tls_expiry_days") => (
+  const number = (
+    key: "interval_seconds" | "timeout_ms" | "failure_threshold" | "recovery_threshold" | "tls_expiry_days" | "reminder_minutes",
+  ) => (
     <input
       id={key}
       type="number"
@@ -456,6 +463,12 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
           "Warn before certificate expiry (days)",
           number("tls_expiry_days"),
           "Opens an incident when the TLS certificate expires within this many days. 0 turns it off.",
+        )}
+        {field(
+          "reminder_minutes",
+          "Remind every (minutes)",
+          number("reminder_minutes"),
+          "Repeats the notification of an open down incident until an admin acknowledges it. 0 turns it off.",
         )}
         {field(
           "slo_target",

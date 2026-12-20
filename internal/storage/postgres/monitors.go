@@ -39,7 +39,7 @@ var monitorColumns = `
 	m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
 	` + nextRunAtSQL + `, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name, m.tls_expiry_days,
 	array_to_json(m.expected_status_codes)::text, m.body_contains, m.method, m.headers::text,
-	array_to_json(m.tags)::text, m.status_group`
+	array_to_json(m.tags)::text, m.status_group, m.reminder_minutes`
 
 // rowScanner is satisfied by *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -72,6 +72,7 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 		&headers,
 		&tags,
 		nullStringDest{&monitor.StatusGroup},
+		&monitor.ReminderMinutes,
 	)
 	monitor.SLOTarget = nil
 	if err == nil && sloTarget.Valid {
@@ -105,9 +106,9 @@ func (r *MonitorRepository) Create(
 			name, url, interval_seconds, timeout_ms, enabled,
 			alerts_enabled, failure_threshold, recovery_threshold, slo_target,
 			public, public_name, tls_expiry_days, expected_status_codes, body_contains,
-			method, headers, tags, status_group
+			method, headers, tags, status_group, reminder_minutes
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		RETURNING
 			id, created_at, created_at, updated_at
 	`
@@ -133,6 +134,7 @@ func (r *MonitorRepository) Create(
 		headersArg(monitor.Headers),
 		tagsArg(monitor.Tags),
 		monitor.StatusGroup,
+		monitor.ReminderMinutes,
 	).Scan(
 		&monitor.ID,
 		&monitor.NextRunAt,
@@ -229,8 +231,9 @@ func (r *MonitorRepository) Update(
 			headers = $16,
 			tags = $17,
 			status_group = $18,
+			reminder_minutes = $19,
 			updated_at = NOW()
-		WHERE id = $19
+		WHERE id = $20
 		RETURNING ` + monitorColumns
 
 	err := scanMonitor(r.db.QueryRowContext(
@@ -254,6 +257,7 @@ func (r *MonitorRepository) Update(
 		headersArg(monitor.Headers),
 		tagsArg(monitor.Tags),
 		monitor.StatusGroup,
+		monitor.ReminderMinutes,
 		monitor.ID,
 	), monitor)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {

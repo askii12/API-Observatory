@@ -63,6 +63,8 @@ type alertFields struct {
 	RecoveryThreshold *int  `json:"recovery_threshold"`
 	// TLSExpiryDays: ADR-0017.
 	TLSExpiryDays *int `json:"tls_expiry_days"`
+	// ReminderMinutes: ADR-0023.
+	ReminderMinutes *int `json:"reminder_minutes"`
 }
 
 // apply sets the fields that were given on monitor.
@@ -79,11 +81,14 @@ func (a alertFields) apply(monitor *domain.Monitor) {
 	if a.TLSExpiryDays != nil {
 		monitor.TLSExpiryDays = *a.TLSExpiryDays
 	}
+	if a.ReminderMinutes != nil {
+		monitor.ReminderMinutes = *a.ReminderMinutes
+	}
 }
 
 func (a alertFields) complete() bool {
 	return a.AlertsEnabled != nil && a.FailureThreshold != nil && a.RecoveryThreshold != nil &&
-		a.TLSExpiryDays != nil
+		a.TLSExpiryDays != nil && a.ReminderMinutes != nil
 }
 
 // publicFields put a monitor on the public status page (ADR-0013). Like
@@ -440,7 +445,7 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 	labelsOK := req.labelFields.apply(monitor)
 
 	if !publicOK || !assertionsOK || !requestOK || !labelsOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
-		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
+		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) || !domain.ValidReminderMinutes(monitor.ReminderMinutes) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
 	}
@@ -544,6 +549,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	monitor.FailureThreshold = current.FailureThreshold
 	monitor.RecoveryThreshold = current.RecoveryThreshold
 	monitor.TLSExpiryDays = current.TLSExpiryDays
+	monitor.ReminderMinutes = current.ReminderMinutes
 	monitor.SLOTarget = current.SLOTarget
 	monitor.Public = current.Public
 	monitor.PublicName = current.PublicName
@@ -563,7 +569,7 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	requestOK, valuesGiven := req.requestFields.apply(monitor, current.Headers)
 	labelsOK := req.labelFields.apply(monitor)
 	if !publicOK || !assertionsOK || !requestOK || !labelsOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
-		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
+		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) || !domain.ValidReminderMinutes(monitor.ReminderMinutes) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
 	}

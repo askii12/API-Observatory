@@ -53,6 +53,9 @@ type NotificationChannelRepository interface {
 const (
 	NotificationEventOpened   = string(IncidentOpened)
 	NotificationEventResolved = string(IncidentResolved)
+	// NotificationEventReminder repeats opened for an open, unacknowledged
+	// down incident (ADR-0023).
+	NotificationEventReminder = "reminder"
 	NotificationEventTest     = "test"
 )
 
@@ -102,6 +105,11 @@ type NotificationDelivery struct {
 
 	Incident    Incident
 	MonitorName string
+	// Sequence is the reminder's number, from 1; 0 for other events.
+	Sequence int
+	// QueuedAt is when the notification was queued: a reminder says how
+	// long the incident had been open then.
+	QueuedAt time.Time
 }
 
 // NotificationOutbox is the delivery side of the outbox. Every method but

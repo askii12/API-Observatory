@@ -34,11 +34,15 @@ type RuleStore interface {
 	// RefreshDailyChecks recomputes yesterday's and today's daily check
 	// counts for the status page (ADR-0013).
 	RefreshDailyChecks(ctx context.Context, now time.Time) (int, error)
+	// QueueReminders queues the reminders that are due (ADR-0023) and
+	// returns how many incidents were reminded and notifications queued.
+	QueueReminders(ctx context.Context, now time.Time) (incidents, notifications int, err error)
 }
 
 // RuleEvaluator opens and resolves SLO burn-rate (ADR-0009), latency
-// anomaly (ADR-0010) and TLS certificate expiry (ADR-0017) incidents, and
-// refreshes latency baselines hourly.
+// anomaly (ADR-0010) and TLS certificate expiry (ADR-0017) incidents,
+// queues reminders of open down incidents (ADR-0023), and refreshes
+// latency baselines hourly.
 // It runs in every worker process; the one holding the lock evaluates and
 // the others skip the round.
 type RuleEvaluator struct {
@@ -163,8 +167,14 @@ func (e *RuleEvaluator) evaluate(ctx context.Context) (err error) {
 		}
 	}
 
+	reminded, err := e.queueReminders(ctx, now)
+	if err != nil {
+		failed = errors.Join(failed, err)
+	}
+
 	span.SetAttributes(
 		attribute.Int("rules.burn_candidates", len(burn)),
+		attribute.Int("rules.reminders", reminded),
 		attribute.Int("rules.anomaly_candidates", len(anomalies)),
 		attribute.Int("rules.tls_candidates", len(tlsCandidates)),
 		attribute.Int("rules.changes", changes),
@@ -208,6 +218,20 @@ func (e *RuleEvaluator) apply(ctx context.Context, d domain.RuleDecision, now ti
 	}
 	e.logger.InfoContext(ctx, "incident "+string(change.Transition), attrs...)
 	return true, nil
+}
+
+// queueReminders queues the reminders that are due and logs each round
+// that queued any.
+func (e *RuleEvaluator) queueReminders(ctx context.Context, now time.Time) (int, error) {
+	incidents, notifications, err := e.store.QueueReminders(ctx, now)
+	if err != nil {
+		return 0, err
+	}
+	if incidents > 0 {
+		e.metrics.reminders.Add(float64(incidents))
+		e.logger.InfoContext(ctx, "incident reminders queued", "incidents", incidents, "notifications", notifications, traceIDAttr(ctx))
+	}
+	return incidents, nil
 }
 
 // refreshBaselines recomputes latency baselines when they are

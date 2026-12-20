@@ -470,6 +470,72 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/incidents/{id}/acknowledge:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Incident ID.
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Incidents]
+      summary: Acknowledge an open incident
+      description: |
+        Records which API key took the incident, which stops its reminders
+        (ADR-0023). Any open incident can be acknowledged; there is no undo,
+        and nothing is sent to notification channels. Acknowledging again
+        returns the incident unchanged. Recorded in the audit log as
+        `incident.acknowledge`.
+      operationId: acknowledgeIncident
+      x-required-role: admin
+      responses:
+        "200":
+          description: The acknowledged incident.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+        "400":
+          description: "`invalid incident ID`."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`incident not found`."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`incident is resolved`: nothing is left to stop."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/incidents/{id}/summary:
     parameters:
       - name: id
@@ -1726,6 +1792,8 @@ components:
           $ref: "#/components/schemas/RecoveryThreshold"
         tls_expiry_days:
           $ref: "#/components/schemas/TLSExpiryDays"
+        reminder_minutes:
+          $ref: "#/components/schemas/ReminderMinutes"
         expected_status_codes:
           $ref: "#/components/schemas/ExpectedStatusCodes"
         body_contains:
@@ -1784,6 +1852,8 @@ components:
           $ref: "#/components/schemas/RecoveryThreshold"
         tls_expiry_days:
           $ref: "#/components/schemas/TLSExpiryDays"
+        reminder_minutes:
+          $ref: "#/components/schemas/ReminderMinutes"
         expected_status_codes:
           $ref: "#/components/schemas/ExpectedStatusCodes"
         body_contains:
@@ -1833,6 +1903,10 @@ components:
         tls_expiry_days:
           allOf:
             - $ref: "#/components/schemas/TLSExpiryDays"
+          description: Omitted keeps the current value.
+        reminder_minutes:
+          allOf:
+            - $ref: "#/components/schemas/ReminderMinutes"
           description: Omitted keeps the current value.
         slo_target:
           allOf:
@@ -1992,6 +2066,17 @@ components:
         the body or this text. It is configuration, visible to viewers: do not
         put secrets in it.
       example: "\"status\":\"ok\""
+
+    ReminderMinutes:
+      type: integer
+      minimum: 0
+      maximum: 1440
+      default: 0
+      description: |
+        Repeats the notification of an open, unacknowledged `down` incident
+        this often, in minutes (ADR-0023): 0 (off) or 15 to 1440. Reminders
+        skip maintenance windows and monitors with alerts off.
+      example: 30
 
     TLSExpiryDays:
       type: integer
@@ -2354,7 +2439,7 @@ components:
 
     AuditTargetType:
       type: string
-      enum: [monitor, notification_channel, maintenance_window, api_key]
+      enum: [monitor, notification_channel, maintenance_window, api_key, incident]
 
     AuditAction:
       type: string
@@ -2370,6 +2455,7 @@ components:
         - maintenance_window.delete
         - api_key.create
         - api_key.delete
+        - incident.acknowledge
 
     AuditEvent:
       type: object
@@ -2449,7 +2535,7 @@ components:
       description: |
         A period during which a monitor broke one of its rules. A monitor has
         at most one open incident of each kind.
-      required: [id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error, summary, summary_model, summary_created_at]
+      required: [id, monitor_id, kind, opened_at, resolved_at, failure_count, last_error, summary, summary_model, summary_created_at, acknowledged_at, acknowledged_by, reminded_at, reminder_count]
       properties:
         id:
           type: string
@@ -2484,6 +2570,30 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the summary was written.
+        acknowledged_at:
+          type: [string, "null"]
+          format: date-time
+          description: When an admin acknowledged the incident, which stops its reminders (ADR-0023); null until then.
+        acknowledged_by:
+          description: The API key that acknowledged it, by ID and its name then; null until acknowledged.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [key_id, name]
+              properties:
+                key_id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+        reminded_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the latest reminder was queued; null without one.
+        reminder_count:
+          type: integer
+          minimum: 0
+          description: How many reminders were queued.
 
     WebhookIncident:
       type: object
@@ -2694,7 +2804,10 @@ components:
 
     NotificationEvent:
       type: string
-      enum: [opened, resolved, test]
+      enum: [opened, resolved, reminder, test]
+      description: |
+        `reminder` repeats `opened` for an open, unacknowledged `down`
+        incident of a monitor with `reminder_minutes` set (ADR-0023).
 
     WebhookPayload:
       type: object
@@ -2726,6 +2839,10 @@ components:
           oneOf:
             - type: "null"
             - $ref: "#/components/schemas/WebhookIncident"
+        reminder_count:
+          type: integer
+          minimum: 1
+          description: The reminder's number, from 1; present on `reminder` events only.
 
     ProbeResultPage:
       type: object

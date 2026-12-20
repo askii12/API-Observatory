@@ -108,7 +108,7 @@ func (s *MonitorScheduler) ClaimDue(
             m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
             claimed.next_run_at, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name, m.tls_expiry_days,
             array_to_json(m.expected_status_codes)::text, m.body_contains, m.method, m.headers::text,
-            array_to_json(m.tags)::text, m.status_group
+            array_to_json(m.tags)::text, m.status_group, m.reminder_minutes
         FROM claimed
         JOIN monitors AS m ON m.id = claimed.monitor_id
         ORDER BY claimed.next_run_at ASC, m.id ASC

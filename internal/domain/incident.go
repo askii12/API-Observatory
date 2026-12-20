@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -55,7 +56,36 @@ type Incident struct {
 	Summary          *string    `json:"summary"`
 	SummaryModel     *string    `json:"summary_model"`
 	SummaryCreatedAt *time.Time `json:"summary_created_at"`
+	// Acknowledgement and reminders (ADR-0023): who took the incident and
+	// when, nil until then; the latest reminder and how many were sent.
+	AcknowledgedAt *time.Time            `json:"acknowledged_at"`
+	AcknowledgedBy *IncidentAcknowledger `json:"acknowledged_by"`
+	RemindedAt     *time.Time            `json:"reminded_at"`
+	ReminderCount  int                   `json:"reminder_count"`
 }
+
+// IncidentAcknowledger is the API key that acknowledged an incident, by ID
+// and its name at the time.
+type IncidentAcknowledger struct {
+	KeyID string `json:"key_id"`
+	Name  string `json:"name"`
+}
+
+// Reminder interval limits (ADR-0023): 0 turns reminders off. The database
+// enforces the same.
+const (
+	MinReminderMinutes = 15
+	MaxReminderMinutes = 1440
+)
+
+// ValidReminderMinutes reports whether minutes is 0 or within the limits.
+func ValidReminderMinutes(minutes int) bool {
+	return minutes == 0 || (minutes >= MinReminderMinutes && minutes <= MaxReminderMinutes)
+}
+
+// ErrIncidentResolved is returned when acknowledging an incident that has
+// already resolved.
+var ErrIncidentResolved = errors.New("incident is resolved")
 
 // AlertRule is a monitor's alerting configuration.
 type AlertRule struct {
@@ -141,4 +171,9 @@ type IncidentFilter struct {
 // IncidentRepository reads incidents, newest first.
 type IncidentRepository interface {
 	List(ctx context.Context, filter IncidentFilter) ([]Incident, error)
+	// Acknowledge records who took an open incident (ADR-0023) and returns
+	// it; changed is false when it was already acknowledged. It returns
+	// ErrNotFound for no such incident and ErrIncidentResolved for a
+	// resolved one.
+	Acknowledge(ctx context.Context, id string, by IncidentAcknowledger, at time.Time) (incident *Incident, changed bool, err error)
 }

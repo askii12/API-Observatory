@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -11,13 +12,16 @@ import (
 type IncidentHandler struct {
 	monitorRepo  domain.MonitorRepository
 	incidentRepo domain.IncidentRepository
+	audit        *Auditor
+	now          func() time.Time
 }
 
 func NewIncidentHandler(
 	monitorRepo domain.MonitorRepository,
 	incidentRepo domain.IncidentRepository,
+	audit *Auditor,
 ) *IncidentHandler {
-	return &IncidentHandler{monitorRepo: monitorRepo, incidentRepo: incidentRepo}
+	return &IncidentHandler{monitorRepo: monitorRepo, incidentRepo: incidentRepo, audit: audit, now: time.Now}
 }
 
 type incidentsResponse struct {
@@ -93,4 +97,51 @@ func (h *IncidentHandler) list(w http.ResponseWriter, r *http.Request, monitorID
 	}
 
 	writeJSON(w, http.StatusOK, incidentsResponse{Data: incidents, Limit: limit, Offset: offset})
+}
+
+// Acknowledge serves POST /api/v1/incidents/{id}/acknowledge (ADR-0023):
+// it records which key took an open incident, which stops its reminders.
+// Acknowledging again returns the incident unchanged; a resolved incident
+// is a 409.
+func (h *IncidentHandler) Acknowledge(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !uuidPattern.MatchString(id) {
+		writeError(w, http.StatusBadRequest, "invalid incident ID")
+		return
+	}
+	key, ok := r.Context().Value(apiKeyContextKey{}).(*domain.APIKey)
+	if !ok {
+		// The route requires a key; reaching here is a wiring bug.
+		writeInternalError(w, r, "failed to acknowledge incident", errNoAuditActor)
+		return
+	}
+
+	by := domain.IncidentAcknowledger{KeyID: key.ID, Name: key.Name}
+	incident, changed, err := h.incidentRepo.Acknowledge(r.Context(), id, by, h.now().UTC())
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		writeError(w, http.StatusNotFound, "incident not found")
+		return
+	case errors.Is(err, domain.ErrIncidentResolved):
+		writeError(w, http.StatusConflict, "incident is resolved")
+		return
+	case err != nil:
+		writeInternalError(w, r, "failed to acknowledge incident", err)
+		return
+	}
+
+	if changed {
+		h.audit.acknowledged(r, incident, h.incidentName(r, incident))
+	}
+	writeJSON(w, http.StatusOK, incident)
+}
+
+// incidentName names an incident in the audit log: its monitor and kind,
+// such as "payments (down)"; the kind alone if the monitor is gone.
+func (h *IncidentHandler) incidentName(r *http.Request, incident *domain.Incident) string {
+	monitor, err := h.monitorRepo.GetByID(r.Context(), incident.MonitorID)
+	if err != nil {
+		return string(incident.Kind)
+	}
+	return monitor.Name + " (" + string(incident.Kind) + ")"
 }

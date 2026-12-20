@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/askii12/api-observatory/internal/domain"
 )
@@ -15,6 +16,25 @@ type mockIncidentRepository struct {
 	got       domain.IncidentFilter
 	incidents []domain.Incident
 	err       error
+	// Acknowledge: the incident it acts on, or ackErr.
+	acked  *domain.Incident
+	ackErr error
+}
+
+func (m *mockIncidentRepository) Acknowledge(_ context.Context, id string, by domain.IncidentAcknowledger, at time.Time) (*domain.Incident, bool, error) {
+	if m.ackErr != nil {
+		return nil, false, m.ackErr
+	}
+	if m.acked == nil || m.acked.ID != id {
+		return nil, false, domain.ErrNotFound
+	}
+	if m.acked.AcknowledgedAt != nil {
+		copy := *m.acked
+		return &copy, false, nil
+	}
+	m.acked.AcknowledgedAt, m.acked.AcknowledgedBy = &at, &by
+	copy := *m.acked
+	return &copy, true, nil
 }
 
 func (m *mockIncidentRepository) List(_ context.Context, filter domain.IncidentFilter) ([]domain.Incident, error) {
@@ -23,7 +43,7 @@ func (m *mockIncidentRepository) List(_ context.Context, filter domain.IncidentF
 }
 
 func newIncidentServer(monitors *mockMonitorRepository, incidents *mockIncidentRepository) http.Handler {
-	handler := NewIncidentHandler(monitors, incidents)
+	handler := NewIncidentHandler(monitors, incidents, nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/incidents", handler.List)
 	mux.HandleFunc("GET /api/v1/monitors/{id}/incidents", handler.ListByMonitor)

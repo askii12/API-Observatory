@@ -23,6 +23,7 @@ function monitor(id: string, name: string, enabled = true): Monitor {
     headers: [],
     tags: [],
     status_group: null,
+    reminder_minutes: 0,
     slo_target: null,
     public: false,
     public_name: null,
@@ -52,6 +53,37 @@ const routes = {
 };
 
 describe("App", () => {
+  it("acknowledges an open incident, as an admin", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const user = userEvent.setup();
+    const incident = {
+      id: "i9", monitor_id: "m2", kind: "down", opened_at: "2026-12-10T10:00:00Z", resolved_at: null, failure_count: 3, last_error: null,
+      acknowledged_at: null as string | null, acknowledged_by: null as { key_id: string; name: string } | null,
+    };
+    const fetchFn = fakeFetch({
+      ...routes,
+      "/api/v1/api-keys": { data: [] },
+      "/api/v1/incidents": () => ({ status: 200, body: { data: [incident], limit: 100, offset: 0 } }),
+      "/api/v1/incidents/i9/acknowledge": () => {
+        Object.assign(incident, { acknowledged_at: new Date().toISOString(), acknowledged_by: { key_id: "k1", name: "ops" } });
+        return { status: 200, body: incident };
+      },
+    });
+    renderApp(<App />, fetchFn, "/incidents");
+
+    await user.click(await screen.findByRole("button", { name: "Acknowledge" }));
+    expect(await screen.findByText(/Acknowledged by ops/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Acknowledge" })).not.toBeInTheDocument();
+    expect(fetchFn.calls.some((c) => c.init?.method === "POST" && c.url.pathname === "/api/v1/incidents/i9/acknowledge")).toBe(true);
+  });
+
+  it("does not offer acknowledging to viewers", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    renderApp(<App />, fakeFetch({ ...routes, "/api/v1/api-keys": () => ({ status: 403, body: { error: "insufficient role" } }) }), "/incidents");
+    expect(await screen.findByText("connection refused")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Acknowledge" })).not.toBeInTheDocument();
+  });
+
   it("filters monitors by tag through the URL", async () => {
     sessionStorage.setItem("observatory.apiKey", VALID_KEY);
     const user = userEvent.setup();

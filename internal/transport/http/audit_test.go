@@ -271,7 +271,8 @@ func TestListAuditEvents(t *testing.T) {
 	}
 
 	for _, query := range []string{
-		"target_type=incident",
+		"target_type=probe_result",
+		"action=incident.update",
 		"target_id=42",
 		"actor_key_id=x",
 		"action=api_key.update",

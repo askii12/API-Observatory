@@ -33,6 +33,15 @@ type fakeRuleStore struct {
 
 	tls    []domain.TLSCandidate
 	tlsErr error
+
+	reminded    int
+	reminderErr error
+	remindedAt  []time.Time
+}
+
+func (f *fakeRuleStore) QueueReminders(_ context.Context, now time.Time) (int, int, error) {
+	f.remindedAt = append(f.remindedAt, now)
+	return f.reminded, f.reminded * 2, f.reminderErr
 }
 
 func (f *fakeRuleStore) TryLock(context.Context) (func(), bool, error) {
@@ -309,5 +318,32 @@ func TestRuleEvaluatorTLSListErrorDoesNotStopOthers(t *testing.T) {
 	}
 	if len(store.applied) != 1 || store.applied[0].Kind != domain.IncidentKindLatencyAnomaly {
 		t.Errorf("applied = %+v", store.applied)
+	}
+}
+
+func TestRuleEvaluatorQueuesReminders(t *testing.T) {
+	store := &fakeRuleStore{reminded: 2}
+	evaluator, metrics := newTestRuleEvaluator(t, store)
+	if err := evaluator.evaluate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.remindedAt) != 1 {
+		t.Fatalf("QueueReminders called %d times", len(store.remindedAt))
+	}
+	assertMetric(t, "reminders", testutil.ToFloat64(metrics.reminders), 2)
+
+	// A failure fails the round but not the other rules.
+	store.reminderErr = errors.New("database down")
+	store.reminded = 0
+	if err := evaluator.evaluate(context.Background()); err == nil {
+		t.Error("evaluate succeeded despite the reminder error")
+	}
+	assertMetric(t, "error runs", testutil.ToFloat64(metrics.ruleRuns.WithLabelValues(ruleRunError)), 1)
+
+	// Without the lock nothing is queued.
+	store.locked, store.reminderErr = true, nil
+	_ = evaluator.evaluate(context.Background())
+	if len(store.remindedAt) != 2 {
+		t.Errorf("QueueReminders called without the lock: %d", len(store.remindedAt))
 	}
 }

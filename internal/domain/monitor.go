@@ -45,11 +45,14 @@ type Monitor struct {
 	Headers []RequestHeader `json:"headers"`
 	// Tags are internal labels for filtering, sorted, never nil; StatusGroup
 	// arranges the public status page (ADR-0022).
-	Tags        []string  `json:"tags"`
-	StatusGroup *string   `json:"status_group"`
-	NextRunAt   time.Time `json:"next_run_at"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Tags        []string `json:"tags"`
+	StatusGroup *string  `json:"status_group"`
+	// ReminderMinutes repeats the notification of an open, unacknowledged
+	// down incident this often; 0 turns it off (ADR-0023).
+	ReminderMinutes int       `json:"reminder_minutes"`
+	NextRunAt       time.Time `json:"next_run_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // MaxPublicNameLength bounds Monitor.PublicName, in characters.
