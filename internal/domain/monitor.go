@@ -37,11 +37,15 @@ type Monitor struct {
 	TLSExpiryDays int `json:"tls_expiry_days"`
 	// Response assertions (ADR-0019): the codes a check expects, empty for
 	// any 2xx or 3xx, never nil; and text the body must contain, or nil.
-	ExpectedStatusCodes []int     `json:"expected_status_codes"`
-	BodyContains        *string   `json:"body_contains"`
-	NextRunAt           time.Time `json:"next_run_at"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	ExpectedStatusCodes []int   `json:"expected_status_codes"`
+	BodyContains        *string `json:"body_contains"`
+	// Method is GET or HEAD; Headers are sent with every check, their
+	// values write-only (ADR-0021).
+	Method    string          `json:"method"`
+	Headers   []RequestHeader `json:"headers"`
+	NextRunAt time.Time       `json:"next_run_at"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 // MaxPublicNameLength bounds Monitor.PublicName, in characters.

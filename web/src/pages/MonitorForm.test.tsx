@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Monitor } from "../api/types";
 import { App } from "../App";
 import { fakeFetch, renderApp, VALID_KEY } from "../test-utils";
-import { DEFAULTS, parseStatusCodes, validateMonitor } from "./MonitorForm";
+import { DEFAULTS, headerInputs, parseStatusCodes, validateHeaders, validateMonitor } from "./MonitorForm";
 
 const existing: Monitor = {
   id: "m1",
@@ -19,6 +19,8 @@ const existing: Monitor = {
   tls_expiry_days: 7,
   expected_status_codes: [],
   body_contains: null,
+  method: "GET",
+  headers: [{ name: "Authorization" }, { name: "X-Tenant" }],
   slo_target: null,
   public: false,
   public_name: null,
@@ -75,6 +77,40 @@ describe("validateMonitor", () => {
     const valid = { ...DEFAULTS, name: "x", url: "https://a.example" };
     expect(validateMonitor({ ...valid, public_name: "я".repeat(100) })).toEqual({});
     expect(validateMonitor({ ...valid, public_name: "a".repeat(101) }).public_name).toBeDefined();
+  });
+});
+
+describe("headers", () => {
+  it("keeps stored values that were left empty and drops blank new rows", () => {
+    expect(
+      headerInputs([
+        { name: "Authorization", value: "", original: "Authorization" },
+        { name: "x-renamed", value: "", original: "X-Old" },
+        { name: " Accept ", value: "application/json" },
+        { name: "", value: "" },
+      ]),
+    ).toEqual([
+      { name: "Authorization" },
+      { name: "x-renamed", value: "" },
+      { name: "Accept", value: "application/json" },
+    ]);
+  });
+
+  it("validates like the API", () => {
+    expect(validateHeaders([{ name: "Authorization" }, { name: "X-Key", value: "Bearer a b" }])).toBeUndefined();
+    for (const bad of [
+      [{ name: "Host", value: "x" }],
+      [{ name: "accept-encoding", value: "gzip" }],
+      [{ name: "X Key", value: "x" }],
+      [{ name: "X-Key", value: "" }],
+      [{ name: "X-Key", value: " x" }],
+      [{ name: "X-Key", value: "ключ" }],
+      [{ name: "X-Key", value: "a" }, { name: "x-key", value: "b" }],
+      Array.from({ length: 11 }, (_, i) => ({ name: `X-${i}`, value: "v" })),
+    ]) {
+      expect(validateHeaders(bad), JSON.stringify(bad)).toBeDefined();
+    }
+    expect(validateMonitor({ ...DEFAULTS, name: "x", url: "https://a.example", method: "HEAD", body_contains: "ok" }).method).toBeDefined();
   });
 });
 
@@ -201,6 +237,12 @@ describe("monitor management", () => {
     await user.type(timeout, "8000");
     await user.type(screen.getByLabelText("Expected status codes"), "204, 200 204");
     await user.type(screen.getByLabelText("Response must contain"), ' "ok"');
+    // Stored headers show no value; X-Tenant goes, Accept comes.
+    expect(screen.getByLabelText("Header 1 value")).toHaveValue("");
+    await user.click(screen.getAllByRole("button", { name: "Remove" })[1]!);
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Header 2 name"), "Accept");
+    await user.type(screen.getByLabelText("Header 2 value"), "application/json");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByRole("heading", { name: "payments" });
@@ -216,6 +258,8 @@ describe("monitor management", () => {
       tls_expiry_days: 7,
       expected_status_codes: [200, 204],
       body_contains: ' "ok"',
+      method: "GET",
+      headers: [{ name: "Authorization" }, { name: "Accept", value: "application/json" }],
       slo_target: null,
       public: false,
       public_name: null,

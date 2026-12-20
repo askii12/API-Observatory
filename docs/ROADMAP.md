@@ -60,3 +60,4 @@ Status as of 2026-12-13: M0–M7 are done. Notes in italics record where the imp
 - [x] TLS certificate expiry — *each `https` check records the earliest expiry in its certificate chain; a `tls_expiry` incident opens within a per-monitor threshold, 14 days by default (ADR-0017)*
 - [x] Response assertions — *expected status codes per monitor and a required substring in the first 64 KiB of the body; a failed check never stores the body (ADR-0019)*
 - [x] Audit log — *who changed which monitor, channel, maintenance window or API key, and when, with the names of the changed fields but never their values; kept 365 days, admin only (ADR-0020)*
+- [x] Request headers and method — *`GET` or `HEAD` and up to 10 headers per monitor, such as `Authorization`; values are write-only and kept on update unless replaced (ADR-0021)*

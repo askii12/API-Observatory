@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { CertificateNotice, Expectations } from "./MonitorDetail";
+import { CertificateNotice, Expectations, RequestSummary } from "./MonitorDetail";
 
 const now = new Date("2026-12-20T12:00:00Z");
 
@@ -51,5 +51,17 @@ describe("Expectations", () => {
   it("shows a body check on the default codes", () => {
     render(<Expectations codes={[]} bodyContains="ok" />);
     expect(screen.getByText(/Expects/)).toHaveTextContent("Expects any 2xx or 3xx with ok in the body");
+  });
+});
+
+describe("RequestSummary", () => {
+  it("shows nothing for a plain GET", () => {
+    const { container } = render(<RequestSummary method="GET" headers={[]} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("shows the method and header names", () => {
+    render(<RequestSummary method="HEAD" headers={["Authorization", "X-Tenant"]} />);
+    expect(screen.getByText(/Sends/)).toHaveTextContent("Sends HEAD with Authorization, X-Tenant");
   });
 });

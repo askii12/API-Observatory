@@ -1636,6 +1636,8 @@ components:
         - tls_expiry_days
         - expected_status_codes
         - body_contains
+        - method
+        - headers
         - slo_target
         - public
         - public_name
@@ -1673,6 +1675,14 @@ components:
           $ref: "#/components/schemas/ExpectedStatusCodes"
         body_contains:
           $ref: "#/components/schemas/BodyContains"
+        method:
+          $ref: "#/components/schemas/RequestMethod"
+        headers:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/RequestHeaderName"
+          description: The headers each check sends, by name only; values are never returned (ADR-0021).
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1719,6 +1729,15 @@ components:
           $ref: "#/components/schemas/ExpectedStatusCodes"
         body_contains:
           $ref: "#/components/schemas/BodyContains"
+        method:
+          $ref: "#/components/schemas/RequestMethod"
+        headers:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/RequestHeaderInput"
+          default: []
+          description: The headers each check sends; every entry needs a value.
         slo_target:
           $ref: "#/components/schemas/SLOTarget"
         public:
@@ -1773,6 +1792,65 @@ components:
           allOf:
             - $ref: "#/components/schemas/BodyContains"
           description: Omitted keeps the current value; null clears it.
+        method:
+          allOf:
+            - $ref: "#/components/schemas/RequestMethod"
+          description: Omitted keeps the current value.
+        headers:
+          type: [array, "null"]
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/RequestHeaderInput"
+          description: |
+            Omitted keeps all headers; a list replaces them, [] or null removes
+            all. An entry without `value` keeps the stored value of the header
+            with that name, so other headers' secrets need not be sent again;
+            a name that is not stored needs a value.
+
+    RequestMethod:
+      type: string
+      enum: [GET, HEAD]
+      default: GET
+      description: |
+        The method of each check (ADR-0021). HEAD cannot be combined with
+        `body_contains`: its response has no body.
+
+    RequestHeaderName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: In canonical form, such as `X-Api-Key`.
+          example: Authorization
+
+    RequestHeaderInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+          description: |
+            An HTTP header name, unique case-insensitively, stored in canonical
+            form. Refused: Host, Content-Length, Transfer-Encoding, Connection,
+            Keep-Alive, Upgrade, TE, Trailer, Proxy-Authorization,
+            Proxy-Connection and Accept-Encoding. User-Agent replaces the
+            default.
+          example: Authorization
+        value:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          pattern: "^[!-~]([ -~]*[!-~])?$"
+          writeOnly: true
+          description: |
+            Visible ASCII and spaces, no space at either end. Write-only: never
+            returned, logged or recorded in the audit log. Stored as is, like
+            notification channel secrets.
+          example: Bearer token
 
     ExpectedStatusCodes:
       type: array

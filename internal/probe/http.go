@@ -62,9 +62,13 @@ func (p *HTTPProbe) Check(
 		return failedResult(result, err.Error())
 	}
 
+	method := monitor.Method
+	if method == "" {
+		method = domain.MethodGet
+	}
 	request, err := http.NewRequestWithContext(
 		checkCtx,
-		http.MethodGet,
+		method,
 		parsedURL.String(),
 		nil,
 	)
@@ -74,6 +78,11 @@ func (p *HTTPProbe) Check(
 
 	request.Header.Set("User-Agent", "API-Observatory/1.0")
 	request.Header.Set("Accept-Encoding", "identity")
+	// The monitor's headers (ADR-0021), validated when saved; a User-Agent
+	// among them replaces the default. Their values never go into errors.
+	for _, header := range monitor.Headers {
+		request.Header.Set(header.Name, header.Value)
+	}
 
 	response, err := client.Do(request)
 	if err != nil {

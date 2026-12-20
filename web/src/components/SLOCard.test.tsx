@@ -20,6 +20,8 @@ const monitor: Monitor = {
   tls_expiry_days: 14,
   expected_status_codes: [],
   body_contains: null,
+  method: "GET",
+  headers: [],
   slo_target: 99.5,
   public: false,
   public_name: null,

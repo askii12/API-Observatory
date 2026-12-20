@@ -17,6 +17,10 @@ export interface Monitor {
   // and text the body must contain, or null.
   expected_status_codes: number[];
   body_contains: string | null;
+  // Request method and headers (ADR-0021): header values are write-only,
+  // so only names come back.
+  method: RequestMethod;
+  headers: { name: string }[];
   // Availability objective in percent (ADR-0008); null for no SLO.
   slo_target: number | null;
   // Shown on the public status page (ADR-0013), as public_name when set.
@@ -129,9 +133,19 @@ export interface MonitorInput {
   tls_expiry_days: number;
   expected_status_codes: number[];
   body_contains: string | null;
+  method: RequestMethod;
+  // An entry without a value keeps the stored value of that header.
+  headers: HeaderInput[];
   slo_target: number | null;
   public: boolean;
   public_name: string | null;
+}
+
+export type RequestMethod = "GET" | "HEAD";
+
+export interface HeaderInput {
+  name: string;
+  value?: string;
 }
 
 export function monitorInput(monitor: Monitor): MonitorInput {
@@ -147,6 +161,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     tls_expiry_days,
     expected_status_codes,
     body_contains,
+    method,
+    headers,
     slo_target,
     public: isPublic,
     public_name,
@@ -163,6 +179,8 @@ export function monitorInput(monitor: Monitor): MonitorInput {
     tls_expiry_days,
     expected_status_codes,
     body_contains,
+    method,
+    headers: headers.map(({ name }) => ({ name })),
     slo_target,
     public: isPublic,
     public_name,

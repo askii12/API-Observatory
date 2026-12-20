@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -34,6 +35,7 @@ type createMonitorRequest struct {
 	SLOTarget optionalNumber `json:"slo_target"`
 	publicFields
 	assertionFields
+	requestFields
 }
 
 type updateMonitorRequest struct {
@@ -47,6 +49,7 @@ type updateMonitorRequest struct {
 	SLOTarget optionalNumber `json:"slo_target"`
 	publicFields
 	assertionFields
+	requestFields
 }
 
 // alertFields are optional in both requests, so clients written before
@@ -155,6 +158,80 @@ func (o *optionalInts) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	return json.Unmarshal(data, &o.Value)
+}
+
+// requestFields are the method and headers of a check (ADR-0021). Omitted
+// on update they keep the current values. Header values are write-only:
+// in a given list, an entry without a value keeps the stored value of the
+// header with that name.
+type requestFields struct {
+	Method  *string         `json:"method"`
+	Headers optionalHeaders `json:"headers"`
+}
+
+type headerInput struct {
+	Name  string  `json:"name"`
+	Value *string `json:"value"`
+}
+
+// optionalHeaders tells an omitted list from null, which clears it.
+type optionalHeaders struct {
+	Set   bool
+	Value []headerInput
+}
+
+func (o *optionalHeaders) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	o.Value = nil
+	if string(data) == "null" {
+		return nil
+	}
+	return json.Unmarshal(data, &o.Value)
+}
+
+// apply sets the given fields on monitor, keeping values from stored for
+// entries without one; ok is false for an invalid method or header, an
+// unknown header without a value, or HEAD with a body assertion.
+// valuesGiven reports whether any header value was sent.
+func (f requestFields) apply(monitor *domain.Monitor, stored []domain.RequestHeader) (ok, valuesGiven bool) {
+	if f.Method != nil {
+		monitor.Method = *f.Method
+	}
+	if monitor.Method == "" {
+		monitor.Method = domain.MethodGet
+	}
+	if !domain.ValidMethod(monitor.Method) {
+		return false, false
+	}
+
+	if f.Headers.Set {
+		headers := make([]domain.RequestHeader, 0, len(f.Headers.Value))
+		for _, in := range f.Headers.Value {
+			if in.Value != nil {
+				valuesGiven = true
+				headers = append(headers, domain.RequestHeader{Name: in.Name, Value: *in.Value})
+				continue
+			}
+			name := domain.CanonicalHeaderName(in.Name)
+			index := slices.IndexFunc(stored, func(h domain.RequestHeader) bool { return h.Name == name })
+			if index < 0 {
+				return false, valuesGiven
+			}
+			headers = append(headers, stored[index])
+		}
+		monitor.Headers = headers
+	}
+	headers, ok := domain.NormalizeHeaders(monitor.Headers)
+	if !ok {
+		return false, valuesGiven
+	}
+	monitor.Headers = headers
+
+	// A HEAD response has no body to search.
+	if monitor.Method == domain.MethodHead && monitor.BodyContains != nil {
+		return false, valuesGiven
+	}
+	return true, valuesGiven
 }
 
 // optionalString tells an omitted field from null, like optionalNumber.
@@ -317,8 +394,9 @@ func (h *MonitorHandler) Create(w http.ResponseWriter, r *http.Request) {
 	req.alertFields.apply(monitor)
 	publicOK := req.publicFields.apply(monitor)
 	assertionsOK := req.assertionFields.apply(monitor)
+	requestOK, _ := req.requestFields.apply(monitor, nil)
 
-	if !publicOK || !assertionsOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	if !publicOK || !assertionsOK || !requestOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
@@ -414,12 +492,17 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 	monitor.PublicName = current.PublicName
 	monitor.ExpectedStatusCodes = current.ExpectedStatusCodes
 	monitor.BodyContains = current.BodyContains
+	monitor.Method = current.Method
+	monitor.Headers = current.Headers
 	req.alertFields.apply(monitor)
 	if req.SLOTarget.Set {
 		monitor.SLOTarget = req.SLOTarget.Value
 	}
 
-	if !req.publicFields.apply(monitor) || !req.assertionFields.apply(monitor) || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
+	publicOK := req.publicFields.apply(monitor)
+	assertionsOK := req.assertionFields.apply(monitor)
+	requestOK, valuesGiven := req.requestFields.apply(monitor, current.Headers)
+	if !publicOK || !assertionsOK || !requestOK || !validThreshold(monitor.FailureThreshold) || !validThreshold(monitor.RecoveryThreshold) ||
 		!validSLOTarget(monitor.SLOTarget) || !validTLSExpiryDays(monitor.TLSExpiryDays) {
 		writeError(w, http.StatusBadRequest, "invalid monitor fields")
 		return
@@ -435,7 +518,12 @@ func (h *MonitorHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "failed to update monitor", err)
 		return
 	}
-	h.audit.updated(r, domain.AuditTargetMonitor, id, monitor.Name, current, monitor)
+	// Header values are never returned, so a new one is listed by hand.
+	var extra []string
+	if valuesGiven {
+		extra = append(extra, "headers")
+	}
+	h.audit.updated(r, domain.AuditTargetMonitor, id, monitor.Name, current, monitor, extra...)
 
 	writeJSON(w, http.StatusOK, monitor)
 }

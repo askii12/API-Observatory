@@ -81,6 +81,8 @@ GET /api/v1/monitors/{id}/results?limit=10&offset=0
 
 `maintenance` is true for a check made in a maintenance window of its monitor (ADR-0016): set when the check is recorded and never recomputed.
 
+Monitors have `method` (`GET` or `HEAD`, which cannot be combined with `body_contains`) and `headers` (ADR-0021). Header values are write-only: responses list `{"name": ...}` only, as `domain.RequestHeader` never serializes its value. On update an omitted `headers` keeps them all; a list replaces them, and an entry without `value` keeps the stored value of that name; `[]` or `null` removes all. The audit log lists `headers` when names changed or any value was sent.
+
 A failed check's `error_message` names the failed assertion (ADR-0019): `unexpected HTTP status code: 201 (expected 200, 204)` or `response body does not contain the expected text`, never the body.
 
 `tls_expires_at` (absent for `http` URLs and checks without a response) is the earliest expiry in the TLS certificate chain the response came over, leaving out the root (ADR-0017).

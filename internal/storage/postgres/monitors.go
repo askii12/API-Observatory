@@ -38,7 +38,7 @@ var monitorColumns = `
 	m.id, m.name, m.url, m.interval_seconds, m.timeout_ms, m.enabled,
 	m.alerts_enabled, m.failure_threshold, m.recovery_threshold,
 	` + nextRunAtSQL + `, m.created_at, m.updated_at, m.slo_target, m.public, m.public_name, m.tls_expiry_days,
-	array_to_json(m.expected_status_codes)::text, m.body_contains`
+	array_to_json(m.expected_status_codes)::text, m.body_contains, m.method, m.headers::text`
 
 // rowScanner is satisfied by *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -47,7 +47,7 @@ type rowScanner interface {
 
 func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 	var sloTarget sql.NullFloat64
-	var statusCodes string
+	var statusCodes, headers string
 	err := row.Scan(
 		&monitor.ID,
 		&monitor.Name,
@@ -67,6 +67,8 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 		&monitor.TLSExpiryDays,
 		&statusCodes,
 		nullStringDest{&monitor.BodyContains},
+		&monitor.Method,
+		&headers,
 	)
 	monitor.SLOTarget = nil
 	if err == nil && sloTarget.Valid {
@@ -78,6 +80,9 @@ func scanMonitor(row rowScanner, monitor *domain.Monitor) error {
 	monitor.ExpectedStatusCodes = []int{}
 	if err := json.Unmarshal([]byte(statusCodes), &monitor.ExpectedStatusCodes); err != nil {
 		return fmt.Errorf("decode expected status codes: %w", err)
+	}
+	if monitor.Headers, err = decodeHeaders(headers); err != nil {
+		return err
 	}
 	return nil
 }
@@ -92,9 +97,10 @@ func (r *MonitorRepository) Create(
 		INSERT INTO monitors (
 			name, url, interval_seconds, timeout_ms, enabled,
 			alerts_enabled, failure_threshold, recovery_threshold, slo_target,
-			public, public_name, tls_expiry_days, expected_status_codes, body_contains
+			public, public_name, tls_expiry_days, expected_status_codes, body_contains,
+			method, headers
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		RETURNING
 			id, created_at, created_at, updated_at
 	`
@@ -116,6 +122,8 @@ func (r *MonitorRepository) Create(
 		monitor.TLSExpiryDays,
 		statusCodesArg(monitor.ExpectedStatusCodes),
 		monitor.BodyContains,
+		methodArg(monitor.Method),
+		headersArg(monitor.Headers),
 	).Scan(
 		&monitor.ID,
 		&monitor.NextRunAt,
@@ -204,8 +212,10 @@ func (r *MonitorRepository) Update(
 			tls_expiry_days = $12,
 			expected_status_codes = $13,
 			body_contains = $14,
+			method = $15,
+			headers = $16,
 			updated_at = NOW()
-		WHERE id = $15
+		WHERE id = $17
 		RETURNING ` + monitorColumns
 
 	err := scanMonitor(r.db.QueryRowContext(
@@ -225,6 +235,8 @@ func (r *MonitorRepository) Update(
 		monitor.TLSExpiryDays,
 		statusCodesArg(monitor.ExpectedStatusCodes),
 		monitor.BodyContains,
+		methodArg(monitor.Method),
+		headersArg(monitor.Headers),
 		monitor.ID,
 	), monitor)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
@@ -268,4 +280,41 @@ func statusCodesArg(codes []int) []int32 {
 		out[i] = int32(c)
 	}
 	return out
+}
+
+// storedHeader is how request headers are stored (ADR-0021): unlike
+// domain.RequestHeader, it serializes the value.
+type storedHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// headersArg passes request headers as JSONB: never NULL.
+func headersArg(headers []domain.RequestHeader) string {
+	stored := make([]storedHeader, len(headers))
+	for i, h := range headers {
+		stored[i] = storedHeader(h)
+	}
+	data, _ := json.Marshal(stored) // strings only: cannot fail
+	return string(data)
+}
+
+func decodeHeaders(data string) ([]domain.RequestHeader, error) {
+	var stored []storedHeader
+	if err := json.Unmarshal([]byte(data), &stored); err != nil {
+		return nil, fmt.Errorf("decode request headers: %w", err)
+	}
+	headers := make([]domain.RequestHeader, len(stored))
+	for i, h := range stored {
+		headers[i] = domain.RequestHeader(h)
+	}
+	return headers, nil
+}
+
+// methodArg defaults an unset method to GET.
+func methodArg(method string) string {
+	if method == "" {
+		return domain.MethodGet
+	}
+	return method
 }

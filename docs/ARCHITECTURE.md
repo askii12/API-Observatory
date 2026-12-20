@@ -45,7 +45,7 @@ flowchart LR
 
 ### Worker process
 - Finds monitors due for execution in its location (`WORKER_LOCATION`, ADR-0011): every monitor has a schedule per location in `monitor_locations`, so each location checks every monitor. On every poll a worker marks its location active in `worker_locations` and adds the schedules its location is missing.
-- Runs bounded HTTP probes. A check succeeds on a response in time with an expected status code (any 2xx or 3xx unless the monitor lists codes) and, when the monitor sets `body_contains`, that text in the first 64 KiB of the body (ADR-0019); a failed body check never stores the body or the expected text.
+- Runs bounded HTTP probes. Each check is a `GET` or `HEAD` with the monitor's headers (ADR-0021); header values are stored as is, like channel secrets, and never returned, logged or recorded in the audit log. A check succeeds on a response in time with an expected status code (any 2xx or 3xx unless the monitor lists codes) and, when the monitor sets `body_contains`, that text in the first 64 KiB of the body (ADR-0019); a failed body check never stores the body or the expected text.
 - Normalizes outcomes.
 - Persists results.
 - Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005), schedules of locations inactive for 24 hours (ADR-0011), and daily check counts older than 90 days (ADR-0013), and maintenance windows that ended more than 90 days ago (ADR-0016): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).

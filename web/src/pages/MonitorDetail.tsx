@@ -134,6 +134,7 @@ export function MonitorDetail() {
       <ErrorNotice error={actionError} />
       <p className="url">{monitor.url}</p>
       <Expectations codes={monitor.expected_status_codes} bodyContains={monitor.body_contains} />
+      <RequestSummary method={monitor.method} headers={monitor.headers.map((h) => h.name)} />
       <p className="muted">
         Every {monitor.interval_seconds} s, timeout {monitor.timeout_ms} ms. Alerts{" "}
         {monitor.alerts_enabled
@@ -384,6 +385,23 @@ export function Expectations({ codes, bodyContains }: { codes: number[]; bodyCon
         <>
           {" "}
           with <span className="mono">{bodyContains}</span> in the body
+        </>
+      )}
+    </p>
+  );
+}
+
+// RequestSummary names the method and headers a check sends (ADR-0021),
+// when they differ from a plain GET. Header values are never returned.
+export function RequestSummary({ method, headers }: { method: string; headers: string[] }) {
+  if (method === "GET" && headers.length === 0) return null;
+  return (
+    <p className="expectations muted">
+      Sends <span className="mono">{method}</span>
+      {headers.length > 0 && (
+        <>
+          {" "}
+          with <span className="mono">{headers.join(", ")}</span>
         </>
       )}
     </p>

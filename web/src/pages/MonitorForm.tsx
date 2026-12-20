@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError } from "../api/client";
-import { monitorInput, type MonitorInput } from "../api/types";
+import { monitorInput, type HeaderInput, type MonitorInput, type RequestMethod } from "../api/types";
 import { useAuth } from "../auth";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { byteLength } from "../format";
@@ -19,6 +19,9 @@ export const LIMITS = {
   statusCode: [100, 599],
   statusCodes: 10,
   bodyContains: 256,
+  headers: 10,
+  headerName: 64,
+  headerValue: 1024,
   sloTarget: [50, 99.999],
   publicName: 100,
 } as const;
@@ -45,6 +48,8 @@ export const DEFAULTS: MonitorInput = {
   tls_expiry_days: 14,
   expected_status_codes: [],
   body_contains: null,
+  method: "GET",
+  headers: [],
   slo_target: null,
   public: false,
   public_name: null,
@@ -81,6 +86,65 @@ export function parseSLOTarget(text: string): number | null {
   return trimmed === "" ? null : Number(trimmed);
 }
 
+// Header names the API refuses: the probe or the transport sets them (ADR-0021).
+const RESERVED_HEADERS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "upgrade",
+  "te",
+  "trailer",
+  "proxy-authorization",
+  "proxy-connection",
+  "accept-encoding",
+]);
+
+// HeaderRow is one header in the form. A stored header (original set) has
+// an empty value until replaced: the API never returns values.
+export interface HeaderRow {
+  name: string;
+  value: string;
+  original?: string;
+}
+
+export function headerRows(headers: HeaderInput[]): HeaderRow[] {
+  return headers.map(({ name }) => ({ name, value: "", original: name }));
+}
+
+// keepsStoredValue: a stored header, not renamed, left empty.
+function keepsStoredValue(row: HeaderRow): boolean {
+  return row.value === "" && row.original !== undefined && row.original.toLowerCase() === row.name.trim().toLowerCase();
+}
+
+// headerInputs turns rows into the request field; blank new rows are dropped.
+export function headerInputs(rows: HeaderRow[]): HeaderInput[] {
+  return rows
+    .filter((row) => row.name.trim() !== "" || row.value !== "" || row.original !== undefined)
+    .map((row) => (keepsStoredValue(row) ? { name: row.name.trim() } : { name: row.name.trim(), value: row.value }));
+}
+
+const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const VALUE = /^[!-~]([ -~]*[!-~])?$/;
+
+// validateHeaders mirrors the API; it returns a message or undefined.
+export function validateHeaders(headers: HeaderInput[]): string | undefined {
+  if (headers.length > LIMITS.headers) return `At most ${LIMITS.headers} headers.`;
+  const seen = new Set<string>();
+  for (const { name, value } of headers) {
+    const key = name.toLowerCase();
+    if (!TOKEN.test(name) || name.length > LIMITS.headerName) return `"${name}" is not a valid header name.`;
+    if (RESERVED_HEADERS.has(key)) return `${name} is set by the probe and cannot be changed.`;
+    if (seen.has(key)) return `${name} is listed twice.`;
+    seen.add(key);
+    if (value !== undefined && (!VALUE.test(value) || value.length > LIMITS.headerValue)) {
+      return `The value of ${name} must be 1 to ${LIMITS.headerValue} visible ASCII characters, no space at either end.`;
+    }
+  }
+  return undefined;
+}
+
 export function validateMonitor(input: MonitorInput): FieldErrors {
   const errors: FieldErrors = {};
   const name = input.name.trim();
@@ -104,6 +168,11 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (input.body_contains !== null && [...input.body_contains].length > LIMITS.bodyContains) {
     errors.body_contains = `At most ${LIMITS.bodyContains} characters.`;
   }
+  if (input.method === "HEAD" && input.body_contains !== null) {
+    errors.method = "A HEAD response has no body: use GET to check the body.";
+  }
+  const headerError = validateHeaders(input.headers);
+  if (headerError) errors.headers = headerError;
   if (input.slo_target !== null && !validSLOTarget(input.slo_target)) {
     errors.slo_target = "From 50 to 99.999, at most three decimals; empty for no SLO.";
   }
@@ -137,6 +206,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
   // Kept as text so a half-typed "99." is not lost; parsed on submit.
   const [sloText, setSloText] = useState(initial.slo_target === null ? "" : String(initial.slo_target));
   const [codesText, setCodesText] = useState(initial.expected_status_codes.join(", "));
+  const [rows, setRows] = useState(() => headerRows(initial.headers));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [failure, setFailure] = useState<ApiError>();
   const [busy, setBusy] = useState(false);
@@ -152,6 +222,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
       expected_status_codes: [...new Set(parseStatusCodes(codesText))].sort((a, b) => a - b),
       // Empty means no body check; otherwise kept exactly, spaces included.
       body_contains: input.body_contains === "" ? null : input.body_contains,
+      headers: headerInputs(rows),
     };
     const found = validateMonitor(withSLO);
     setErrors(found);
@@ -230,7 +301,7 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
             aria-describedby={errors.url ? "url-error" : undefined}
             onChange={(event) => set("url", event.target.value)}
           />,
-          "Probed with GET. Only public addresses are reachable.",
+          "Only public addresses are reachable; redirects are not followed.",
         )}
         <div className="row">
           {field("interval_seconds", "Interval (s)", number("interval_seconds"))}
@@ -265,6 +336,66 @@ function MonitorForm({ id, initial }: { id: string | undefined; initial: Monitor
             "Exact, case-sensitive, in the first 64 KiB. Visible to viewers: no secrets.",
           )}
         </div>
+        {field(
+          "method",
+          "Method",
+          <select
+            id="method"
+            value={input.method}
+            aria-invalid={errors.method ? true : undefined}
+            aria-describedby={errors.method ? "method-error" : undefined}
+            onChange={(event) => set("method", event.target.value as RequestMethod)}
+          >
+            <option value="GET">GET</option>
+            <option value="HEAD">HEAD</option>
+          </select>,
+          "HEAD skips the body, so it cannot check what the response contains.",
+        )}
+        <fieldset className="headers" aria-describedby={errors.headers ? "headers-error" : "headers-hint"}>
+          <legend>Request headers</legend>
+          {rows.map((row, index) => (
+            <div className="row header-row" key={index}>
+              <input
+                aria-label={`Header ${index + 1} name`}
+                value={row.name}
+                placeholder="Authorization"
+                spellCheck={false}
+                onChange={(event) =>
+                  setRows(rows.map((r, i) => (i === index ? { ...r, name: event.target.value } : r)))
+                }
+              />
+              <input
+                aria-label={`Header ${index + 1} value`}
+                type="password"
+                autoComplete="off"
+                value={row.value}
+                placeholder={row.original !== undefined ? "Stored value kept" : "Value"}
+                onChange={(event) =>
+                  setRows(rows.map((r, i) => (i === index ? { ...r, value: event.target.value } : r)))
+                }
+              />
+              <button type="button" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
+                Remove
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={rows.length >= LIMITS.headers}
+            onClick={() => setRows([...rows, { name: "", value: "" }])}
+          >
+            Add header
+          </button>
+          {errors.headers ? (
+            <p className="error field-error" id="headers-error">
+              {errors.headers}
+            </p>
+          ) : (
+            <p className="hint" id="headers-hint">
+              Sent with every check. Values are never shown again; leave a stored value empty to keep it.
+            </p>
+          )}
+        </fieldset>
         <label className="check">
           <input type="checkbox" checked={input.enabled} onChange={(event) => set("enabled", event.target.checked)} />
           Enabled: probe on schedule

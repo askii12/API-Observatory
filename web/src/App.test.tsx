@@ -19,6 +19,8 @@ function monitor(id: string, name: string, enabled = true): Monitor {
     tls_expiry_days: 14,
     expected_status_codes: [],
     body_contains: null,
+    method: "GET",
+    headers: [],
     slo_target: null,
     public: false,
     public_name: null,
