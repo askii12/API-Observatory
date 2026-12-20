@@ -318,3 +318,18 @@ export interface AuditEvent {
   fields: string[];
   request_id: string | null;
 }
+
+// API keys (ADR-0006). The key itself is returned once, on creation.
+export interface APIKey {
+  id: string;
+  name: string;
+  role: Role;
+  // The first characters after "obs_", to tell keys apart.
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface CreatedAPIKey extends APIKey {
+  key: string;
+}

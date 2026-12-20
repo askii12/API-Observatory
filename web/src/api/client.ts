@@ -1,9 +1,11 @@
 import type {
+  APIKey,
   AuditEvent,
   AuditTargetType,
   Analytics,
   ChannelInput,
   ChannelTestResult,
+  CreatedAPIKey,
   Incident,
   LocationState,
   MaintenanceInput,
@@ -135,6 +137,19 @@ export class ApiClient {
 
   deleteChannel(id: string) {
     return this.request<void>("DELETE", `/api/v1/notification-channels/${encodeURIComponent(id)}`);
+  }
+
+  // API keys (ADR-0006), admin only. The created key is returned once.
+  listAPIKeys(signal?: AbortSignal) {
+    return this.get<APIKey[]>("/api/v1/api-keys", signal);
+  }
+
+  createAPIKey(input: { name: string; role: Role }) {
+    return this.request<CreatedAPIKey>("POST", "/api/v1/api-keys", input);
+  }
+
+  deleteAPIKey(id: string) {
+    return this.request<void>("DELETE", `/api/v1/api-keys/${encodeURIComponent(id)}`);
   }
 
   // The audit log (ADR-0020), admin only.

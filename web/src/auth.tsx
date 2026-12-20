@@ -17,6 +17,9 @@ interface Auth {
   signOut(): void;
   // A client without a key, for the public status page (ADR-0013).
   publicClient: ApiClient;
+  // The signed-in key's display prefix (the 8 characters after "obs_"), to
+  // tell it apart on the API keys page; null when signed out.
+  keyPrefix: string | null;
 }
 
 const AuthContext = createContext<Auth | null>(null);
@@ -65,9 +68,10 @@ export function AuthProvider({
   }, [client, signOut]);
 
   const publicClient = useMemo(() => new ApiClient(null, fetchFn), [fetchFn]);
+  const keyPrefix = key ? key.slice(4, 12) : null;
   const value = useMemo<Auth>(
-    () => ({ client, role, signIn, signOut, publicClient }),
-    [client, role, signIn, signOut, publicClient],
+    () => ({ client, role, signIn, signOut, publicClient, keyPrefix }),
+    [client, role, signIn, signOut, publicClient, keyPrefix],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

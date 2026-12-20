@@ -190,6 +190,11 @@ button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 3
 .headers .hint, .headers .field-error { margin: 0; font-size: 13px; }
 .nowrap { white-space: nowrap; }
 .pager { margin: 16px 0 0; justify-content: flex-end; }
+.key-form { margin-bottom: 16px; }
+.created-key { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 16px; margin-bottom: 16px; }
+.created-key p { margin: 0 0 8px; }
+.created-key .row { align-items: center; gap: 8px; }
+.created-key code { padding: 4px 8px; border-radius: 8px; background: color-mix(in srgb, var(--text) 6%, transparent); user-select: all; }
 .row { display: flex; gap: 16px; flex-wrap: wrap; }
 .check { display: flex; align-items: center; gap: 8px; }
 .check input { accent-color: var(--accent); }

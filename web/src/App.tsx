@@ -2,6 +2,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-route
 import { useAuth } from "./auth";
 import { SignIn } from "./components/SignIn";
 import { ChannelFormPage } from "./pages/ChannelForm";
+import { APIKeys } from "./pages/APIKeys";
 import { Audit } from "./pages/Audit";
 import { Channels } from "./pages/Channels";
 import { Incidents } from "./pages/Incidents";
@@ -43,6 +44,7 @@ export function App() {
           <NavLink to="/incidents">Incidents</NavLink>
           <NavLink to="/maintenance">Maintenance</NavLink>
           {role === "admin" && <NavLink to="/channels">Channels</NavLink>}
+          {role === "admin" && <NavLink to="/keys">Keys</NavLink>}
           {role === "admin" && <NavLink to="/audit">Audit</NavLink>}
           <NavLink to="/status">Status</NavLink>
         </nav>
@@ -63,6 +65,7 @@ export function App() {
           <Route path="/channels" element={<Channels />} />
           <Route path="/channels/new" element={<ChannelFormPage />} />
           <Route path="/channels/:id/edit" element={<ChannelFormPage />} />
+          <Route path="/keys" element={<APIKeys />} />
           <Route path="/audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
