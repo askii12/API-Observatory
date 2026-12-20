@@ -31,6 +31,8 @@ export interface ProbeResult {
   checked_at: string;
   // Where the check ran (ADR-0011).
   location: string;
+  // Ran in a maintenance window (ADR-0016): left out of availability and the SLO.
+  maintenance: boolean;
 }
 
 // A monitor's state in one active location (ADR-0011).
@@ -207,11 +209,20 @@ export interface StatusPage {
   updated_at: string;
   monitors: StatusMonitor[];
   incidents: StatusIncident[];
+  // Active and upcoming maintenance of public monitors (ADR-0016).
+  maintenance: StatusMaintenance[];
+}
+
+export interface StatusMaintenance {
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  monitors: string[];
 }
 
 export interface StatusMonitor {
   name: string;
-  status: "operational" | "down" | "paused";
+  status: "operational" | "down" | "paused" | "maintenance";
   // 0 to 1 over the 90 days; null without checks.
   uptime: number | null;
   // 90 UTC days, oldest first.
@@ -229,4 +240,26 @@ export interface StatusIncident {
   monitor: string;
   opened_at: string;
   resolved_at: string | null;
+}
+
+// A maintenance window (ADR-0016): while active, no incident opens for its
+// monitors and their checks are left out of availability and the SLO.
+export type MaintenanceState = "upcoming" | "active" | "ended";
+
+export interface MaintenanceWindow {
+  id: string;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  monitor_ids: string[];
+  state: MaintenanceState;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MaintenanceInput {
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  monitor_ids: string[];
 }

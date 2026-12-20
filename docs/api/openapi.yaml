@@ -42,6 +42,11 @@ tags:
     description: Liveness and readiness checks for orchestrators.
   - name: Status
     description: The public status page (ADR-0013), without an API key.
+  - name: Maintenance
+    description: |
+      Maintenance windows (ADR-0016): while one covers a monitor, no incident
+      opens for it, and its checks count neither for nor against
+      availability and the SLO.
 
 paths:
   /healthz:
@@ -642,6 +647,193 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/maintenance-windows:
+    get:
+      tags: [Maintenance]
+      summary: List maintenance windows
+      description: Maintenance windows, latest start first.
+      operationId: listMaintenanceWindows
+      parameters:
+        - name: state
+          in: query
+          description: Only windows in this state now.
+          schema:
+            type: string
+            enum: [active, upcoming, past]
+        - name: monitor_id
+          in: query
+          description: Only windows covering this monitor.
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      x-required-role: viewer
+      responses:
+        "200":
+          description: One page of maintenance windows.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaintenanceWindowPage"
+        "400":
+          description: |
+            `state must be active, upcoming or past`, `invalid monitor ID`,
+            `limit must be between 1 and 100` or
+            `offset must be a non-negative integer`.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Maintenance]
+      summary: Create a maintenance window
+      description: |
+        The window may already have started, to declare maintenance from
+        now on, but must not have ended. Checks already recorded are not
+        changed.
+      operationId: createMaintenanceWindow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MaintenanceWindowRequest"
+      x-required-role: admin
+      responses:
+        "201":
+          description: The created window.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaintenanceWindow"
+        "400":
+          $ref: "#/components/responses/InvalidMaintenanceBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/maintenance-windows/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MaintenanceWindowID"
+    get:
+      tags: [Maintenance]
+      summary: Get a maintenance window
+      operationId: getMaintenanceWindow
+      x-required-role: viewer
+      responses:
+        "200":
+          description: The window.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaintenanceWindow"
+        "400":
+          $ref: "#/components/responses/InvalidMaintenanceID"
+        "404":
+          $ref: "#/components/responses/MaintenanceNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Maintenance]
+      summary: Replace a maintenance window
+      description: |
+        Replaces the window's fields and monitors. A window that has ended
+        cannot change. To end a window early, set `ends_at` to now or
+        delete it.
+      operationId: updateMaintenanceWindow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MaintenanceWindowRequest"
+      x-required-role: admin
+      responses:
+        "200":
+          description: The updated window.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaintenanceWindow"
+        "400":
+          $ref: "#/components/responses/InvalidMaintenanceBody"
+        "404":
+          $ref: "#/components/responses/MaintenanceNotFound"
+        "409":
+          description: "`maintenance window has ended`."
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Maintenance]
+      summary: Delete a maintenance window
+      description: |
+        Deletes the window; an active one stops covering its monitors at
+        once. Checks already recorded keep their maintenance mark.
+      operationId: deleteMaintenanceWindow
+      x-required-role: admin
+      responses:
+        "204":
+          description: Deleted.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/InvalidMaintenanceID"
+        "404":
+          $ref: "#/components/responses/MaintenanceNotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/notification-channels/{id}/test:
     parameters:
       - $ref: "#/components/parameters/ChannelID"
@@ -688,6 +880,10 @@ paths:
         Totals for the range plus availability and latency timelines in
         fixed buckets. Without `from` and `to`, covers the last 24 hours.
         The range is at most 7 days and at most 1000 buckets.
+
+        Check counts, the success rate and the availability timeline leave
+        out checks made in maintenance windows (ADR-0016); the latency
+        figures include them.
 
         The default response (24 h in 5-minute buckets) holds 288 buckets
         per timeline, about 95 KB; request a larger `bucket` for overviews.
@@ -761,6 +957,7 @@ paths:
         checks, not time. With shorter probe-result retention, or for a
         monitor younger than 28 days, `data_from` shows how far back the data
         goes.
+        Checks made in maintenance windows are not counted (ADR-0016).
       operationId: getMonitorSLO
       x-required-role: viewer
       responses:
@@ -1058,6 +1255,13 @@ components:
         type: integer
         minimum: 0
         default: 0
+    MaintenanceWindowID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     ChannelID:
       name: id
       in: path
@@ -1175,6 +1379,42 @@ components:
             $ref: "#/components/schemas/Error"
     ChannelNotFound:
       description: "`notification channel not found`."
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidMaintenanceID:
+      description: "`invalid maintenance window ID`: not a UUID."
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidMaintenanceBody:
+      description: |
+        `invalid maintenance window ID`, `invalid JSON body`, or a message
+        naming the field: `title must be 1 to 100 characters`,
+        `starts_at and ends_at are required`,
+        `starts_at must be before ends_at`,
+        `a maintenance window is at most 7 days long`,
+        `ends_at must not be in the past`,
+        `monitor_ids must name 1 to 1000 monitors`,
+        `monitor_ids must be monitor IDs` or
+        `monitor_ids names a monitor that does not exist`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    MaintenanceNotFound:
+      description: "`maintenance window not found`."
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestID"
@@ -1428,13 +1668,16 @@ components:
 
     StatusPage:
       type: object
-      required: [status, updated_at, monitors, incidents]
+      required: [status, updated_at, monitors, incidents, maintenance]
       description: Holds no IDs, URLs, error messages or locations.
       properties:
         status:
           type: string
           enum: [operational, partial_outage, major_outage]
-          description: "`major_outage` when every enabled public monitor is down, `partial_outage` when some are."
+          description: |
+            `major_outage` when every enabled public monitor is down,
+            `partial_outage` when some are. Monitors in maintenance are left
+            out.
         updated_at:
           type: string
           format: date-time
@@ -1449,6 +1692,31 @@ components:
           description: "`down` incidents of public monitors, open or resolved in the last 14 days, newest first; at most 50."
           items:
             $ref: "#/components/schemas/StatusIncident"
+        maintenance:
+          type: array
+          description: |
+            Maintenance windows covering a public monitor that are active or
+            start within 7 days, soonest first; at most 50 (ADR-0016).
+          items:
+            $ref: "#/components/schemas/StatusMaintenance"
+
+    StatusMaintenance:
+      type: object
+      required: [title, starts_at, ends_at, monitors]
+      properties:
+        title:
+          type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        monitors:
+          type: array
+          description: Names on the status page of the public monitors it covers, sorted.
+          items:
+            type: string
 
     StatusMonitor:
       type: object
@@ -1459,11 +1727,16 @@ components:
           description: "`public_name`, or `name` without one."
         status:
           type: string
-          enum: [operational, down, paused]
-          description: "`down` with an open `down` incident, `paused` when disabled."
+          enum: [operational, down, paused, maintenance]
+          description: |
+            `paused` when disabled, else `maintenance` while one of its
+            maintenance windows is active, else `down` with an open `down`
+            incident.
         uptime:
           type: [number, "null"]
-          description: Successful checks over all checks in `days`, 0 to 1; null without checks.
+          description: |
+            Successful checks over all checks in `days`, 0 to 1; null without
+            checks. Checks made in maintenance are not counted.
         days:
           type: array
           minItems: 90
@@ -1620,7 +1893,7 @@ components:
 
     ProbeResult:
       type: object
-      required: [id, monitor_id, status, latency_ms, checked_at, location]
+      required: [id, monitor_id, status, latency_ms, checked_at, location, maintenance]
       properties:
         id:
           type: string
@@ -1649,6 +1922,88 @@ components:
           type: string
           description: The location of the worker that ran the check (ADR-0011); `default` unless workers set `WORKER_LOCATION`.
           example: eu-west
+        maintenance:
+          type: boolean
+          description: |
+            The check ran in a maintenance window of its monitor (ADR-0016),
+            so it counts neither for nor against availability and the SLO.
+            Set when recorded; later changes to windows do not change it.
+
+    MaintenanceWindow:
+      type: object
+      required: [id, title, starts_at, ends_at, monitor_ids, state, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Shown on the public status page when the window covers a public monitor.
+        starts_at:
+          type: string
+          format: date-time
+          description: Inclusive, UTC.
+        ends_at:
+          type: string
+          format: date-time
+          description: Exclusive, UTC; at most 7 days after `starts_at`.
+        monitor_ids:
+          type: array
+          description: Sorted.
+          items:
+            type: string
+            format: uuid
+        state:
+          type: string
+          enum: [upcoming, active, ended]
+          description: Where the window stands when it is read.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    MaintenanceWindowRequest:
+      type: object
+      required: [title, starts_at, ends_at, monitor_ids]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Trimmed; public for windows covering a public monitor.
+        starts_at:
+          type: string
+          format: date-time
+          description: May be in the past.
+        ends_at:
+          type: string
+          format: date-time
+          description: After `starts_at`, at most 7 days later, and not in the past.
+        monitor_ids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          description: Existing monitors; duplicates are dropped.
+          items:
+            type: string
+            format: uuid
+
+    MaintenanceWindowPage:
+      type: object
+      required: [data, limit, offset]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/MaintenanceWindow"
+        limit:
+          type: integer
+        offset:
+          type: integer
 
     Incident:
       type: object

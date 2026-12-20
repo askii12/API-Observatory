@@ -112,6 +112,9 @@ type IncidentChange struct {
 	// Notifications is how many outbox rows the change queued: one per
 	// enabled channel.
 	Notifications int
+	// Suppressed is set when the rule would have opened an incident but the
+	// monitor was in maintenance (ADR-0016); Transition is then unchanged.
+	Suppressed bool
 }
 
 // ProbeRecorder saves a probe result and applies it to the monitor's alert

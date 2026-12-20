@@ -34,6 +34,9 @@ const (
 	MonitorStatusOperational = "operational"
 	MonitorStatusDown        = "down"
 	MonitorStatusPaused      = "paused"
+	// MonitorStatusMaintenance: one of the monitor's maintenance windows is
+	// active (ADR-0016).
+	MonitorStatusMaintenance = "maintenance"
 )
 
 // StatusPage is everything the public status page shows. It holds no IDs,
@@ -43,6 +46,18 @@ type StatusPage struct {
 	UpdatedAt time.Time        `json:"updated_at"`
 	Monitors  []StatusMonitor  `json:"monitors"`
 	Incidents []StatusIncident `json:"incidents"`
+	// Maintenance lists the active windows and those starting within
+	// StatusMaintenanceHorizon that cover a public monitor, soonest first
+	// (ADR-0016).
+	Maintenance []StatusMaintenance `json:"maintenance"`
+}
+
+type StatusMaintenance struct {
+	Title    string    `json:"title"`
+	StartsAt time.Time `json:"starts_at"`
+	EndsAt   time.Time `json:"ends_at"`
+	// Monitors are the public names of the public monitors it covers.
+	Monitors []string `json:"monitors"`
 }
 
 type StatusMonitor struct {
@@ -75,7 +90,9 @@ type PublicMonitor struct {
 	Name    string
 	Enabled bool
 	Down    bool
-	Counts  map[string]DayCounts // by date
+	// Maintenance: one of its maintenance windows is active.
+	Maintenance bool
+	Counts      map[string]DayCounts // by date
 }
 
 type DayCounts struct {
@@ -89,6 +106,15 @@ type PublicIncident struct {
 	ResolvedAt *time.Time
 }
 
+// PublicMaintenance is a maintenance window as the status page reads it:
+// MonitorIDs are only its public monitors.
+type PublicMaintenance struct {
+	Title      string
+	StartsAt   time.Time
+	EndsAt     time.Time
+	MonitorIDs []string
+}
+
 // StatusRepository reads what the status page shows.
 type StatusRepository interface {
 	// PublicMonitors returns the public monitors with their daily counts
@@ -97,21 +123,26 @@ type StatusRepository interface {
 	// PublicIncidents returns down incidents of public monitors, open or
 	// resolved since `since`, newest first.
 	PublicIncidents(ctx context.Context, since time.Time) ([]PublicIncident, error)
+	// PublicMaintenance returns the windows that cover a public monitor and
+	// are active at now or start before until, soonest first.
+	PublicMaintenance(ctx context.Context, now, until time.Time) ([]PublicMaintenance, error)
 }
 
 // DateLayout formats a StatusDay date.
 const DateLayout = "2006-01-02"
 
 // BuildStatusPage assembles the page from the public monitors (with their
-// display names) and their down incidents.
-func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, now time.Time) StatusPage {
+// display names), their down incidents and their maintenance windows.
+// Monitors in maintenance do not count towards the overall status.
+func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, maintenance []PublicMaintenance, now time.Time) StatusPage {
 	now = now.UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	page := StatusPage{
-		Status:    StatusOperational,
-		UpdatedAt: now,
-		Monitors:  make([]StatusMonitor, 0, len(monitors)),
-		Incidents: make([]StatusIncident, 0, len(incidents)),
+		Status:      StatusOperational,
+		UpdatedAt:   now,
+		Monitors:    make([]StatusMonitor, 0, len(monitors)),
+		Incidents:   make([]StatusIncident, 0, len(incidents)),
+		Maintenance: make([]StatusMaintenance, 0, len(maintenance)),
 	}
 
 	names := make(map[string]string, len(monitors))
@@ -122,10 +153,12 @@ func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, now t
 		switch {
 		case !m.Enabled:
 			sm.Status = MonitorStatusPaused
+		case m.Maintenance:
+			sm.Status = MonitorStatusMaintenance
 		case m.Down:
 			sm.Status = MonitorStatusDown
 		}
-		if m.Enabled {
+		if m.Enabled && !m.Maintenance {
 			active++
 			if m.Down {
 				down++
@@ -158,6 +191,24 @@ func BuildStatusPage(monitors []PublicMonitor, incidents []PublicIncident, now t
 			continue
 		}
 		page.Incidents = append(page.Incidents, StatusIncident{Monitor: name, OpenedAt: in.OpenedAt, ResolvedAt: in.ResolvedAt})
+	}
+
+	for _, w := range maintenance {
+		covered := make([]string, 0, len(w.MonitorIDs))
+		for _, id := range w.MonitorIDs {
+			if name, ok := names[id]; ok {
+				covered = append(covered, name)
+			}
+		}
+		// A monitor made public or private between the queries may leave
+		// a window with none.
+		if len(covered) == 0 {
+			continue
+		}
+		slices.Sort(covered)
+		page.Maintenance = append(page.Maintenance, StatusMaintenance{
+			Title: w.Title, StartsAt: w.StartsAt, EndsAt: w.EndsAt, Monitors: covered,
+		})
 	}
 	return page
 }

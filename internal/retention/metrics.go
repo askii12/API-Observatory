@@ -16,6 +16,9 @@ const (
 	// TableDailyChecks counts daily check counts older than
 	// domain.DailyChecksExpiry (ADR-0013).
 	TableDailyChecks = "monitor_daily_checks"
+	// TableMaintenance counts maintenance windows that ended more than
+	// domain.MaintenanceExpiry ago (ADR-0016).
+	TableMaintenance = "maintenance_windows"
 )
 
 // Results for observatory_retention_runs_total.
@@ -57,7 +60,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}),
 	}
 
-	for _, t := range []string{TableProbeResults, TableNotifications, TableLocations, TableDailyChecks} {
+	for _, t := range []string{TableProbeResults, TableNotifications, TableLocations, TableDailyChecks, TableMaintenance} {
 		m.deleted.WithLabelValues(t)
 	}
 	for _, r := range []string{runCompleted, runSkipped, runError} {

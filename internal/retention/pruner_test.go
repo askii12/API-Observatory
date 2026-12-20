@@ -59,6 +59,10 @@ func (f *fakeStore) DeleteDailyChecksBefore(_ context.Context, cutoff time.Time,
 	return f.del(TableDailyChecks, cutoff, limit)
 }
 
+func (f *fakeStore) DeleteMaintenanceEndedBefore(_ context.Context, cutoff time.Time, limit int) (int, error) {
+	return f.del(TableMaintenance, cutoff, limit)
+}
+
 func (f *fakeStore) DeleteSettledNotificationsBefore(_ context.Context, cutoff time.Time, limit int) (int, error) {
 	return f.del(TableNotifications, cutoff, limit)
 }
@@ -88,9 +92,10 @@ func TestPrunerDeletesInBatches(t *testing.T) {
 	}
 
 	// Three batches for results (the third is short), one for notifications,
-	// one for inactive locations, one for daily checks.
-	if len(store.calls) != 6 {
-		t.Fatalf("calls = %+v, want 3 + 1 + 1 + 1", store.calls)
+	// one for inactive locations, one for daily checks, one for maintenance
+	// windows.
+	if len(store.calls) != 7 {
+		t.Fatalf("calls = %+v, want 3 + 1 + 1 + 1 + 1", store.calls)
 	}
 	for i, call := range store.calls {
 		want := fixedNow.Add(-30 * 24 * time.Hour)
@@ -101,6 +106,8 @@ func TestPrunerDeletesInBatches(t *testing.T) {
 			want = fixedNow.Add(-domain.LocationExpiry)
 		case TableDailyChecks:
 			want = fixedNow.Add(-domain.DailyChecksExpiry)
+		case TableMaintenance:
+			want = fixedNow.Add(-domain.MaintenanceExpiry)
 		}
 		if !call.cutoff.Equal(want) || call.limit != BatchSize {
 			t.Errorf("call %d = %+v, want cutoff %v, limit %d", i, call, want, BatchSize)

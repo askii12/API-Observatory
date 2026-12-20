@@ -285,3 +285,23 @@ func TestProbeHandlerCountsIncidentsAndAnnotatesSpan(t *testing.T) {
 		})
 	}
 }
+
+func TestProbeHandlerCountsSuppressedIncidents(t *testing.T) {
+	metrics := NewMetrics(nil)
+	results := &fakeProbeResultRepository{
+		createFn: func(context.Context, domain.ProbeResult) error { return nil },
+		change:   domain.IncidentChange{Suppressed: true},
+	}
+	engine := &fakeProbeEngine{checkFn: func(context.Context, domain.Monitor) domain.ProbeResult {
+		return domain.ProbeResult{Status: domain.ProbeStatusFailure}
+	}}
+	handler, err := NewProbeHandler(engine, results, domain.DefaultLocation, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.Handle(context.Background(), domain.Monitor{ID: "monitor-1"}); err != nil {
+		t.Fatal(err)
+	}
+	assertMetric(t, "suppressed down", testutil.ToFloat64(metrics.suppressed.WithLabelValues(string(domain.IncidentKindDown))), 1)
+	assertMetric(t, "opened down", testutil.ToFloat64(metrics.incidents.WithLabelValues(string(domain.IncidentKindDown), string(domain.IncidentOpened))), 0)
+}

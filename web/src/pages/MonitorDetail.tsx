@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, RANGES, type AnalyticsRange } from "../api/client";
-import { monitorInput } from "../api/types";
+import { monitorInput, type MaintenanceWindow } from "../api/types";
 import { useAuth } from "../auth";
 import { AvailabilityChart, LatencyChart } from "../components/charts";
 import { SLOCard } from "../components/SLOCard";
@@ -39,6 +39,8 @@ export function MonitorDetail() {
   const analytics = useApi((client, signal) => client.getAnalytics(id, range, signal), [id, range], 60_000);
   // Optional: the page works without it, so its errors are not shown.
   const locations = useApi((client, signal) => client.listMonitorLocations(id, signal), [id], 60_000);
+  // Optional too: active and upcoming maintenance windows (ADR-0016).
+  const maintenance = useApi((client, signal) => client.listMaintenance({ monitorId: id, limit: 20 }, signal), [id], 60_000);
 
   if (overview.error?.status === 404 || overview.error?.status === 400) {
     return (
@@ -179,6 +181,8 @@ export function MonitorDetail() {
         </>
       )}
 
+      <MaintenanceNotice windows={(maintenance.data?.data ?? []).filter((w) => w.state !== "ended")} />
+
       {monitor.slo_target !== null && <SLOCard monitorId={monitor.id} />}
 
       <div className="range" role="group" aria-label="Range">
@@ -297,6 +301,12 @@ export function MonitorDetail() {
                     {result.status === "success" ? "OK" : "Failed"}
                   </span>
                   {result.status_code !== undefined && <span className="muted"> {result.status_code}</span>}
+                  {result.maintenance && (
+                    <span className="muted" title="Made in a maintenance window: not counted in availability or the SLO">
+                      {" "}
+                      · maintenance
+                    </span>
+                  )}
                 </td>
                 <td className="num">{formatMs(result.latency_ms)}</td>
                 <td className="error-text">{result.error_message ?? ""}</td>
@@ -306,5 +316,26 @@ export function MonitorDetail() {
         </table>
       )}
     </section>
+  );
+}
+
+// MaintenanceNotice lists the monitor's active and upcoming maintenance
+// windows, soonest first (ADR-0016).
+function MaintenanceNotice({ windows }: { windows: MaintenanceWindow[] }) {
+  if (windows.length === 0) return null;
+  const sorted = [...windows].sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  return (
+    <div className="notice maintenance" role="status">
+      <strong>Maintenance</strong>
+      <ul>
+        {sorted.map((window) => (
+          <li key={window.id}>
+            {window.title}: {window.state === "active" ? "now, until" : `${formatDateTime(window.starts_at)} to`}{" "}
+            {formatDateTime(window.ends_at)}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">No incident opens while a window is active; its checks are not counted in availability.</p>
+    </div>
   );
 }

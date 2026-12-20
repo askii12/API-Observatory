@@ -58,7 +58,11 @@ func (h *StatusHandler) current(r *http.Request) (*domain.StatusPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	page := domain.BuildStatusPage(monitors, incidents, now)
+	maintenance, err := h.repo.PublicMaintenance(r.Context(), now, now.Add(domain.StatusMaintenanceHorizon))
+	if err != nil {
+		return nil, err
+	}
+	page := domain.BuildStatusPage(monitors, incidents, maintenance, now)
 	h.page, h.cachedAt = &page, now
 	return h.page, nil
 }

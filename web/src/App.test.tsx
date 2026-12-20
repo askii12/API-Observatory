@@ -26,7 +26,7 @@ function monitor(id: string, name: string, enabled = true): Monitor {
 }
 
 function result(monitorId: string, status: ProbeResult["status"], location = "default", id = `r-${monitorId}`): ProbeResult {
-  return { id, monitor_id: monitorId, status, status_code: 200, latency_ms: 120, checked_at: new Date().toISOString(), location };
+  return { id, monitor_id: monitorId, status, status_code: 200, latency_ms: 120, checked_at: new Date().toISOString(), location, maintenance: false };
 }
 
 const monitors = [monitor("m1", "alpha"), monitor("m2", "beta"), monitor("m3", "gamma", false), monitor("m4", "delta")];

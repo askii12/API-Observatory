@@ -173,6 +173,9 @@ func (e *RuleEvaluator) apply(ctx context.Context, d domain.RuleDecision, now ti
 	if err != nil {
 		return false, fmt.Errorf("%s %s incident for monitor %s: %w", d.Transition, d.Kind, d.MonitorID, err)
 	}
+	if change.Suppressed {
+		e.metrics.suppressed.WithLabelValues(string(d.Kind)).Inc()
+	}
 	if change.Transition == domain.IncidentUnchanged {
 		return false, nil
 	}

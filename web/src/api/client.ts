@@ -4,6 +4,8 @@ import type {
   ChannelTestResult,
   Incident,
   LocationState,
+  MaintenanceInput,
+  MaintenanceWindow,
   Monitor,
   MonitorInput,
   NotificationChannel,
@@ -131,6 +133,30 @@ export class ApiClient {
 
   deleteChannel(id: string) {
     return this.request<void>("DELETE", `/api/v1/notification-channels/${encodeURIComponent(id)}`);
+  }
+
+  // Maintenance windows (ADR-0016): reads for viewers, changes for admins.
+  listMaintenance(query: { state?: "active" | "upcoming" | "past"; monitorId?: string; limit?: number }, signal?: AbortSignal) {
+    const params = new URLSearchParams({ limit: String(query.limit ?? 100) });
+    if (query.state) params.set("state", query.state);
+    if (query.monitorId) params.set("monitor_id", query.monitorId);
+    return this.get<Page<MaintenanceWindow>>(`/api/v1/maintenance-windows?${params}`, signal);
+  }
+
+  getMaintenance(id: string, signal?: AbortSignal) {
+    return this.get<MaintenanceWindow>(`/api/v1/maintenance-windows/${encodeURIComponent(id)}`, signal);
+  }
+
+  createMaintenance(input: MaintenanceInput) {
+    return this.request<MaintenanceWindow>("POST", "/api/v1/maintenance-windows", input);
+  }
+
+  updateMaintenance(id: string, input: MaintenanceInput) {
+    return this.request<MaintenanceWindow>("PUT", `/api/v1/maintenance-windows/${encodeURIComponent(id)}`, input);
+  }
+
+  deleteMaintenance(id: string) {
+    return this.request<void>("DELETE", `/api/v1/maintenance-windows/${encodeURIComponent(id)}`);
   }
 
   // Writes the incident's AI summary (ADR-0012): billed, admin only.

@@ -56,3 +56,4 @@ Status as of 2026-12-13: M0–M7 are done. Notes in italics record where the imp
 - [x] Public status page — *monitors marked `public`, 90 days of daily availability and recent `down` incidents at `/status`, without a key (ADR-0013)*
 - [x] Slack and email channels — *Slack incoming webhooks and plain-text email through one SMTP server from the environment, beside signed webhooks; the same content, never the monitor URL (ADR-0014)*
 - [x] API rate limiting — *token buckets in each API process: per API key, and per client address for the status page and failed authentication; `X-Forwarded-For` only from trusted proxies (ADR-0015)*
+- [x] Maintenance windows — *one-off windows of up to 7 days over chosen monitors: no incident opens, and their checks, marked when recorded, are left out of availability and the SLO; shown on the status page for public monitors (ADR-0016)*

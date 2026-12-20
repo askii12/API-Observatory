@@ -17,6 +17,7 @@ type fakeStatusRepo struct {
 	calls int
 	err   error
 	from  time.Time
+	until time.Duration
 }
 
 func (f *fakeStatusRepo) PublicMonitors(_ context.Context, from, now time.Time) ([]domain.PublicMonitor, error) {
@@ -27,6 +28,11 @@ func (f *fakeStatusRepo) PublicMonitors(_ context.Context, from, now time.Time) 
 	}
 	return []domain.PublicMonitor{{ID: "m1", Name: "Payments", Enabled: true, Down: true,
 		Counts: map[string]domain.DayCounts{now.Format(domain.DateLayout): {Checks: 4, Failures: 1}}}}, nil
+}
+
+func (f *fakeStatusRepo) PublicMaintenance(_ context.Context, now, until time.Time) ([]domain.PublicMaintenance, error) {
+	f.until = until.Sub(now)
+	return []domain.PublicMaintenance{{Title: "Upgrade", StartsAt: now.Add(time.Hour), EndsAt: now.Add(2 * time.Hour), MonitorIDs: []string{"m1"}}}, nil
 }
 
 func (f *fakeStatusRepo) PublicIncidents(context.Context, time.Time) ([]domain.PublicIncident, error) {
@@ -58,7 +64,8 @@ func TestStatusHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	if page.Status != domain.StatusMajorOutage || len(page.Monitors) != 1 || page.Monitors[0].Status != domain.MonitorStatusDown ||
-		*page.Monitors[0].Days[domain.StatusHistoryDays-1].Availability != 0.75 || len(page.Incidents) != 1 || page.Incidents[0].Monitor != "Payments" {
+		*page.Monitors[0].Days[domain.StatusHistoryDays-1].Availability != 0.75 || len(page.Incidents) != 1 || page.Incidents[0].Monitor != "Payments" ||
+		len(page.Maintenance) != 1 || page.Maintenance[0].Monitors[0] != "Payments" || repo.until != domain.StatusMaintenanceHorizon {
 		t.Errorf("page = %+v", page)
 	}
 	// Nothing internal: no IDs.

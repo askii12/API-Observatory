@@ -82,6 +82,10 @@ func (h *ProbeHandler) Handle(
 		)
 	}
 
+	if change.Suppressed {
+		h.metrics.suppressed.WithLabelValues(string(domain.IncidentKindDown)).Inc()
+	}
+
 	if change.Transition != domain.IncidentUnchanged {
 		h.metrics.incidents.WithLabelValues(string(domain.IncidentKindDown), string(change.Transition)).Inc()
 		// The change is part of the "process monitor" trace, next to the

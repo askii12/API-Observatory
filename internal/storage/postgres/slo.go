@@ -54,7 +54,8 @@ func (r *SLORepository) CountChecks(
 		FROM probe_results
 		WHERE monitor_id = $1
 		  AND checked_at >= $2
-		  AND checked_at < $3`
+		  AND checked_at < $3
+		  AND NOT maintenance`
 
 	counts := domain.SLOCounts{Periods: make([]domain.CheckCounts, len(periods))}
 	var dataFrom sql.NullTime

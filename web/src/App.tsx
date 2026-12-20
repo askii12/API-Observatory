@@ -4,6 +4,8 @@ import { SignIn } from "./components/SignIn";
 import { ChannelFormPage } from "./pages/ChannelForm";
 import { Channels } from "./pages/Channels";
 import { Incidents } from "./pages/Incidents";
+import { Maintenance } from "./pages/Maintenance";
+import { MaintenanceFormPage } from "./pages/MaintenanceForm";
 import { MonitorDetail } from "./pages/MonitorDetail";
 import { MonitorFormPage } from "./pages/MonitorForm";
 import { MonitorList } from "./pages/MonitorList";
@@ -38,6 +40,7 @@ export function App() {
             Monitors
           </NavLink>
           <NavLink to="/incidents">Incidents</NavLink>
+          <NavLink to="/maintenance">Maintenance</NavLink>
           {role === "admin" && <NavLink to="/channels">Channels</NavLink>}
           <NavLink to="/status">Status</NavLink>
         </nav>
@@ -52,6 +55,9 @@ export function App() {
           <Route path="/monitors/new" element={<MonitorFormPage />} />
           <Route path="/monitors/:id" element={<MonitorDetail />} />
           <Route path="/monitors/:id/edit" element={<MonitorFormPage />} />
+          <Route path="/maintenance" element={<Maintenance />} />
+          <Route path="/maintenance/new" element={<MaintenanceFormPage />} />
+          <Route path="/maintenance/:id/edit" element={<MaintenanceFormPage />} />
           <Route path="/channels" element={<Channels />} />
           <Route path="/channels/new" element={<ChannelFormPage />} />
           <Route path="/channels/:id/edit" element={<ChannelFormPage />} />

@@ -18,6 +18,7 @@ const MONITOR: Record<Page["monitors"][number]["status"], string> = {
   operational: "Operational",
   down: "Down",
   paused: "Paused",
+  maintenance: "Maintenance",
 };
 
 // dayClass colours a day by its availability; grey without checks.
@@ -75,6 +76,20 @@ export function StatusPage() {
           <p className={`overall ${page.status}`} role="status">
             {OVERALL[page.status]}
           </p>
+          {page.maintenance.length > 0 && (
+            <div className="notice maintenance">
+              <strong>Scheduled maintenance</strong>
+              <ul>
+                {page.maintenance.map((window) => (
+                  <li key={`${window.title}-${window.starts_at}`}>
+                    {window.title} ({window.monitors.join(", ")}):{" "}
+                    {new Date(window.starts_at) <= new Date(page.updated_at) ? "in progress, until" : `${formatDateTime(window.starts_at)} to`}{" "}
+                    {formatDateTime(window.ends_at)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {page.monitors.length === 0 ? (
             <p className="muted">No services are listed yet.</p>
           ) : (

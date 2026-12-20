@@ -31,6 +31,9 @@ type Store interface {
 	// DeleteDailyChecksBefore deletes daily check counts of days before
 	// cutoff (ADR-0013).
 	DeleteDailyChecksBefore(ctx context.Context, cutoff time.Time, limit int) (int, error)
+	// DeleteMaintenanceEndedBefore deletes maintenance windows that ended
+	// before cutoff (ADR-0016).
+	DeleteMaintenanceEndedBefore(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
 
 // Pruner deletes probe results and settled notifications past their
@@ -111,6 +114,7 @@ func (p *Pruner) prune(ctx context.Context) error {
 		{name: TableNotifications, retention: p.config.Notifications, delete: p.store.DeleteSettledNotificationsBefore},
 		{name: TableLocations, retention: domain.LocationExpiry, delete: p.store.DeleteLocationsInactiveSince},
 		{name: TableDailyChecks, retention: domain.DailyChecksExpiry, delete: p.store.DeleteDailyChecksBefore},
+		{name: TableMaintenance, retention: domain.MaintenanceExpiry, delete: p.store.DeleteMaintenanceEndedBefore},
 	} {
 		if t.retention == 0 {
 			continue

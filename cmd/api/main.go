@@ -194,6 +194,7 @@ func newRouter(
 	channelRepo := postgres.NewNotificationChannelRepository(db)
 	apiKeyRepo := postgres.NewAPIKeyRepository(db)
 	sloRepo := postgres.NewSLORepository(db)
+	maintenanceRepo := postgres.NewMaintenanceRepository(db)
 
 	// Initialize handlers.
 	monitorHandler := httptransport.NewMonitorHandler(monitorRepo)
@@ -223,6 +224,7 @@ func newRouter(
 			}),
 		),
 	)
+	maintenanceHandler := httptransport.NewMaintenanceHandler(maintenanceRepo)
 	apiKeyHandler := httptransport.NewAPIKeyHandler(apiKeyRepo)
 	healthHandler := httptransport.NewHealthHandler(db)
 	authn := httptransport.NewAuthenticator(apiKeyRepo, limits)
@@ -255,6 +257,13 @@ func newRouter(
 	route("GET /api/v1/monitors/{id}/incidents", viewer, incidentHandler.ListByMonitor)
 	route("GET /api/v1/incidents", viewer, incidentHandler.List)
 	route("POST /api/v1/incidents/{id}/summary", admin, summaryHandler.Create)
+
+	// Maintenance windows (ADR-0016).
+	route("GET /api/v1/maintenance-windows", viewer, maintenanceHandler.List)
+	route("POST /api/v1/maintenance-windows", admin, maintenanceHandler.Create)
+	route("GET /api/v1/maintenance-windows/{id}", viewer, maintenanceHandler.Get)
+	route("PUT /api/v1/maintenance-windows/{id}", admin, maintenanceHandler.Update)
+	route("DELETE /api/v1/maintenance-windows/{id}", admin, maintenanceHandler.Delete)
 
 	route("GET /api/v1/notification-channels", admin, channelHandler.List)
 	route("POST /api/v1/notification-channels", admin, channelHandler.Create)

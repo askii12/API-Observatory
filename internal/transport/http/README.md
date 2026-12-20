@@ -69,13 +69,17 @@ GET /api/v1/monitors/{id}/results?limit=10&offset=0
       "status": "success",
       "status_code": 200,
       "latency_ms": 143,
-      "checked_at": "2026-12-02T00:00:00Z"
+      "checked_at": "2026-12-02T00:00:00Z",
+      "location": "default",
+      "maintenance": false
     }
   ],
   "limit": 10,
   "offset": 0
 }
 ```
+
+`maintenance` is true for a check made in a maintenance window of its monitor (ADR-0016): set when the check is recorded and never recomputed.
 
 An existing monitor without probe results returns `200 OK` with an empty `data` array.
 
@@ -125,6 +129,8 @@ GET /api/v1/monitors/{id}/analytics?from=2026-12-01T00:00:00Z&to=2026-12-02T00:0
 
 Each availability bucket contains total, successful, and failed checks, and availability rate.
 
+The check counts, the success rate and the availability timeline leave out checks made in maintenance windows (ADR-0016); the latency statistics include them.
+
 Each latency bucket contains sample count, average, minimum, maximum, and percentile latency values (P50, P95, P99).
 
 **Error responses:**
@@ -133,6 +139,20 @@ Each latency bucket contains sample count, average, minimum, maximum, and percen
 - `404 Not Found` - monitor does not exist.
 - `500 Internal Server Error` - failed to retrieve monitor or analytics data.
 
+
+## Maintenance window endpoints
+
+Maintenance windows (ADR-0016): while one covers a monitor, no incident opens for it and its checks are left out of availability and the SLO.
+
+| Method | Endpoint | Role | Description |
+|---|---|---|---|
+| GET | `/api/v1/maintenance-windows` | viewer | List windows, latest start first; `state=active\|upcoming\|past`, `monitor_id`, `limit`, `offset` |
+| POST | `/api/v1/maintenance-windows` | admin | Create a window |
+| GET | `/api/v1/maintenance-windows/{id}` | viewer | Get a window |
+| PUT | `/api/v1/maintenance-windows/{id}` | admin | Replace a window |
+| DELETE | `/api/v1/maintenance-windows/{id}` | admin | Delete a window |
+
+The body of POST and PUT has `title` (1–100 characters, public on the status page for windows covering a public monitor), `starts_at`, `ends_at` (RFC 3339, stored in UTC) and `monitor_ids` (1–1000 existing monitors). A window is at most 7 days long; it may already have started but not ended. An ended window cannot change (`409 Conflict`); to end one early, set `ends_at` to now or delete it. Responses add `id`, `state` (`upcoming`, `active` or `ended`, computed when read), `created_at` and `updated_at`.
 
 ## Health endpoints
 

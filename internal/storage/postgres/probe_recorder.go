@@ -39,15 +39,18 @@ func (r *ProbeResultRepository) Record(
 
 	var rule domain.AlertRule
 
+	// A maintenance window covering the check marks it and keeps the
+	// incident closed (ADR-0016).
 	err = tx.QueryRowContext(ctx, `
-		SELECT alerts_enabled, failure_threshold, recovery_threshold
+		SELECT alerts_enabled, failure_threshold, recovery_threshold, `+inMaintenanceSQL+`
 		FROM monitors
 		WHERE id = $1
 		FOR UPDATE
-	`, result.MonitorID).Scan(
+	`, result.MonitorID, result.CheckedAt).Scan(
 		&rule.Enabled,
 		&rule.FailureThreshold,
 		&rule.RecoveryThreshold,
+		&result.Maintenance,
 	)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		// Typically deleted while being probed.
@@ -110,6 +113,12 @@ func (r *ProbeResultRepository) Record(
 	lastError := domain.DescribeDown(downLocations, active, result.ErrorMessage)
 
 	change = domain.IncidentChange{Transition: transition}
+	// The locations keep their state, so the incident opens with the first
+	// check after the window if the monitor is still down.
+	if transition == domain.IncidentOpened && result.Maintenance {
+		transition = domain.IncidentUnchanged
+		change = domain.IncidentChange{Suppressed: true}
+	}
 
 	switch transition {
 	case domain.IncidentOpened:

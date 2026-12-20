@@ -24,7 +24,7 @@ func TestBuildStatusPage(t *testing.T) {
 		{MonitorID: "gone", OpenedAt: now},
 	}
 
-	page := BuildStatusPage(monitors, incidents, now)
+	page := BuildStatusPage(monitors, incidents, nil, now)
 	if page.Status != StatusPartialOutage || !page.UpdatedAt.Equal(now) {
 		t.Errorf("status %s at %v", page.Status, page.UpdatedAt)
 	}
@@ -60,12 +60,44 @@ func TestBuildStatusPageOverall(t *testing.T) {
 		{"all up", []PublicMonitor{{ID: "a", Enabled: true}}, StatusOperational},
 		{"all active down", []PublicMonitor{{ID: "a", Enabled: true, Down: true}, {ID: "b", Enabled: false}}, StatusMajorOutage},
 		{"paused only", []PublicMonitor{{ID: "a", Enabled: false, Down: true}}, StatusOperational},
+		// Monitors in maintenance do not count (ADR-0016).
+		{"down and in maintenance", []PublicMonitor{{ID: "a", Enabled: true, Down: true, Maintenance: true}}, StatusOperational},
+		{"others in maintenance", []PublicMonitor{{ID: "a", Enabled: true, Down: true}, {ID: "b", Enabled: true, Maintenance: true}}, StatusMajorOutage},
 	} {
-		if got := BuildStatusPage(c.monitors, nil, now).Status; got != c.want {
+		if got := BuildStatusPage(c.monitors, nil, nil, now).Status; got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}
-	if page := BuildStatusPage(nil, nil, now); page.Monitors == nil || page.Incidents == nil {
+	if page := BuildStatusPage(nil, nil, nil, now); page.Monitors == nil || page.Incidents == nil || page.Maintenance == nil {
 		t.Error("empty lists must not be null")
+	}
+}
+
+func TestBuildStatusPageMaintenance(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	monitors := []PublicMonitor{
+		{ID: "a", Name: "API", Enabled: true, Down: true, Maintenance: true},
+		{ID: "b", Name: "Batch", Enabled: false, Maintenance: true},
+		{ID: "c", Name: "Checkout", Enabled: true},
+	}
+	maintenance := []PublicMaintenance{
+		{Title: "Database upgrade", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), MonitorIDs: []string{"c", "a", "private"}},
+		{Title: "Gone private", StartsAt: now.Add(time.Hour), EndsAt: now.Add(2 * time.Hour), MonitorIDs: []string{"private"}},
+	}
+
+	page := BuildStatusPage(monitors, nil, maintenance, now)
+	// Paused wins over maintenance, maintenance over down.
+	if page.Monitors[0].Status != MonitorStatusMaintenance || page.Monitors[1].Status != MonitorStatusPaused ||
+		page.Monitors[2].Status != MonitorStatusOperational {
+		t.Errorf("states %s %s %s", page.Monitors[0].Status, page.Monitors[1].Status, page.Monitors[2].Status)
+	}
+	if page.Status != StatusOperational {
+		t.Errorf("status = %s, want operational", page.Status)
+	}
+	// Only public monitors, by public name, sorted; a window left with none
+	// is dropped.
+	if len(page.Maintenance) != 1 || page.Maintenance[0].Title != "Database upgrade" ||
+		len(page.Maintenance[0].Monitors) != 2 || page.Maintenance[0].Monitors[0] != "API" || page.Maintenance[0].Monitors[1] != "Checkout" {
+		t.Errorf("maintenance = %+v", page.Maintenance)
 	}
 }

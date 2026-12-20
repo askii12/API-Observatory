@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -11,6 +12,9 @@ import (
 
 // maxStatusIncidents bounds the incidents the public page lists.
 const maxStatusIncidents = 50
+
+// maxStatusMaintenance bounds the maintenance windows the public page lists.
+const maxStatusMaintenance = 50
 
 // StatusRepository reads the public status page (ADR-0013).
 type StatusRepository struct {
@@ -33,9 +37,15 @@ func (r *StatusRepository) PublicMonitors(ctx context.Context, from, now time.Ti
 				SELECT 1 FROM incidents AS i
 				WHERE i.monitor_id = m.id AND i.kind = 'down' AND i.resolved_at IS NULL
 			)
+			, EXISTS (
+				SELECT 1
+				FROM maintenance_window_monitors AS wm
+				JOIN maintenance_windows AS w ON w.id = wm.window_id
+				WHERE wm.monitor_id = m.id AND w.starts_at <= $1 AND w.ends_at > $1
+			)
 		FROM monitors AS m
 		WHERE m.public
-	`)
+	`, now)
 	if err != nil {
 		return nil, fmt.Errorf("list public monitors: %w", err)
 	}
@@ -43,7 +53,7 @@ func (r *StatusRepository) PublicMonitors(ctx context.Context, from, now time.Ti
 	index := map[string]int{}
 	for rows.Next() {
 		m := domain.PublicMonitor{Counts: map[string]domain.DayCounts{}}
-		if err := rows.Scan(&m.ID, &m.Name, &m.Enabled, &m.Down); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Enabled, &m.Down, &m.Maintenance); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan public monitor: %w", err)
 		}
@@ -67,7 +77,7 @@ func (r *StatusRepository) PublicMonitors(ctx context.Context, from, now time.Ti
 		SELECT r.monitor_id, $2::date, COUNT(*), COUNT(*) FILTER (WHERE r.status = 'failure')
 		FROM probe_results AS r
 		JOIN monitors AS m ON m.id = r.monitor_id
-		WHERE m.public AND r.checked_at >= $3
+		WHERE m.public AND r.checked_at >= $3 AND NOT r.maintenance
 		GROUP BY r.monitor_id
 	`, utcDay(from).Format(domain.DateLayout), today.Format(domain.DateLayout), today)
 	if err != nil {
@@ -125,6 +135,43 @@ func (r *StatusRepository) PublicIncidents(ctx context.Context, since time.Time)
 	return incidents, nil
 }
 
+// PublicMaintenance returns the maintenance windows that are active at now
+// or start before until and cover a public monitor, soonest first, with only
+// their public monitors (ADR-0016).
+func (r *StatusRepository) PublicMaintenance(ctx context.Context, now, until time.Time) ([]domain.PublicMaintenance, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT w.title, w.starts_at, w.ends_at, json_agg(wm.monitor_id ORDER BY wm.monitor_id)::text
+		FROM maintenance_windows AS w
+		JOIN maintenance_window_monitors AS wm ON wm.window_id = w.id
+		JOIN monitors AS m ON m.id = wm.monitor_id
+		WHERE m.public AND w.ends_at > $1 AND w.starts_at < $2
+		GROUP BY w.id
+		ORDER BY w.starts_at, w.id
+		LIMIT $3
+	`, now, until, maxStatusMaintenance)
+	if err != nil {
+		return nil, fmt.Errorf("list public maintenance: %w", err)
+	}
+	defer rows.Close()
+	windows := make([]domain.PublicMaintenance, 0)
+	for rows.Next() {
+		var w domain.PublicMaintenance
+		var ids string
+		if err := rows.Scan(&w.Title, &w.StartsAt, &w.EndsAt, &ids); err != nil {
+			return nil, fmt.Errorf("scan public maintenance: %w", err)
+		}
+		if err := json.Unmarshal([]byte(ids), &w.MonitorIDs); err != nil {
+			return nil, fmt.Errorf("decode public maintenance monitors: %w", err)
+		}
+		w.StartsAt, w.EndsAt = w.StartsAt.UTC(), w.EndsAt.UTC()
+		windows = append(windows, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list public maintenance: %w", err)
+	}
+	return windows, nil
+}
+
 // RefreshDailyChecks recomputes the daily check counts of yesterday and
 // today (UTC) from probe_results (ADR-0013) and returns how many rows it
 // stored. Rerunning it stores the same rows.
@@ -134,7 +181,7 @@ func (s *RuleStore) RefreshDailyChecks(ctx context.Context, now time.Time) (int,
 		INSERT INTO monitor_daily_checks (monitor_id, day, checks, failures)
 		SELECT monitor_id, (checked_at AT TIME ZONE 'UTC')::date, COUNT(*), COUNT(*) FILTER (WHERE status = 'failure')
 		FROM probe_results
-		WHERE checked_at >= $1
+		WHERE checked_at >= $1 AND NOT maintenance
 		GROUP BY 1, 2
 		ON CONFLICT (monitor_id, day) DO UPDATE
 		SET checks = EXCLUDED.checks, failures = EXCLUDED.failures

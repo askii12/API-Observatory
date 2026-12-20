@@ -19,4 +19,8 @@ type ProbeResult struct {
 	CheckedAt    time.Time   `json:"checked_at"`
 	// Location is where the check ran (ADR-0011).
 	Location string `json:"location"`
+	// Maintenance is set when the check ran in a maintenance window of its
+	// monitor (ADR-0016); such checks count neither for nor against
+	// availability and the SLO.
+	Maintenance bool `json:"maintenance"`
 }

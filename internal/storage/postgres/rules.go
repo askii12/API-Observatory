@@ -57,6 +57,7 @@ func (s *RuleStore) ListBurnCandidates(ctx context.Context, now time.Time) ([]do
 			ON r.monitor_id = m.id
 			AND r.checked_at >= $1::timestamptz - make_interval(secs => $2)
 			AND r.checked_at < $1::timestamptz
+			AND NOT r.maintenance
 		WHERE (m.slo_target IS NOT NULL AND m.alerts_enabled)
 		   OR EXISTS (
 				SELECT 1 FROM incidents AS i
@@ -118,11 +119,12 @@ func (s *RuleStore) ListBurnCandidates(ctx context.Context, now time.Time) ([]do
 }
 
 // Apply opens or resolves a rule incident (burn rate or latency anomaly) at
-// the given time and queues
-// its notifications, in one transaction that locks the monitor row like
-// ProbeResultRepository.Record. It re-checks the incident under the lock:
-// opening when one is already open, or resolving when none is, changes
-// nothing. It returns ErrNotFound if the monitor no longer exists.
+// the given time and queues its notifications, in one transaction that locks
+// the monitor row like ProbeResultRepository.Record. It re-checks the
+// incident under the lock: opening when one is already open, or resolving
+// when none is, changes nothing, and so does opening while the monitor is in
+// maintenance, which is reported as Suppressed. It returns ErrNotFound if the
+// monitor no longer exists.
 func (s *RuleStore) Apply(ctx context.Context, d domain.RuleDecision, at time.Time) (change domain.IncidentChange, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -134,8 +136,8 @@ func (s *RuleStore) Apply(ctx context.Context, d domain.RuleDecision, at time.Ti
 		}
 	}()
 
-	var locked string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM monitors WHERE id = $1 FOR UPDATE`, d.MonitorID).Scan(&locked)
+	var inMaintenance bool
+	err = tx.QueryRowContext(ctx, `SELECT `+inMaintenanceSQL+` FROM monitors WHERE id = $1 FOR UPDATE`, d.MonitorID, at).Scan(&inMaintenance)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return domain.IncidentChange{}, fmt.Errorf("apply %s rule: monitor %s: %w", d.Kind, d.MonitorID, domain.ErrNotFound)
 	}
@@ -153,6 +155,10 @@ func (s *RuleStore) Apply(ctx context.Context, d domain.RuleDecision, at time.Ti
 	}
 
 	switch {
+	case d.Transition == domain.IncidentOpened && !openID.Valid && inMaintenance:
+		// No incident opens in a maintenance window (ADR-0016).
+		_ = tx.Rollback()
+		return domain.IncidentChange{Suppressed: true}, nil
 	case d.Transition == domain.IncidentOpened && !openID.Valid:
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO incidents (monitor_id, kind, opened_at, failure_count, last_error)

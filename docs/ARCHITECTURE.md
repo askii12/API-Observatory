@@ -34,12 +34,13 @@ flowchart LR
 - AI incident summaries on request (ADR-0012): `internal/summary` sends aggregates of an incident's checks, never the monitor URL, to the Claude API and stores the plain-text answer on the incident. Off unless `AI_SUMMARIES_ENABLED`.
 - Query monitor and result data, analytics and availability SLOs.
 - The public status page (ADR-0013): `GET /api/v1/status`, without a key, for monitors marked `public`; computed at most every 30 seconds per process and cached.
+- Maintenance windows (ADR-0016): CRUD under `/api/v1/maintenance-windows`, reads for viewers, changes for admins. A window covers 1–1000 monitors for at most 7 days; it may already have started but not ended, and an ended window cannot change.
 - Health/readiness endpoints.
 - Prometheus metrics endpoint.
 
 ### Web dashboard
 - Static React + TypeScript app in `web/`, served by its own nginx container that also proxies `/api` to the API, so the browser sees one origin (ADR-0007).
-- Views over the public API, plus monitor and notification channel changes for `admin` keys; signs in with an API key kept in `sessionStorage`.
+- Views over the public API, plus monitor, notification channel and maintenance window changes for `admin` keys; signs in with an API key kept in `sessionStorage`.
 - `/status`, the public status page (ADR-0013), is the one view that needs no key.
 
 ### Worker process
@@ -47,7 +48,8 @@ flowchart LR
 - Runs bounded HTTP probes.
 - Normalizes outcomes.
 - Persists results.
-- Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005), schedules of locations inactive for 24 hours (ADR-0011), and daily check counts older than 90 days (ADR-0013): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).
+- Deletes probe results and settled notifications past their retention (`internal/retention`, ADR-0005), schedules of locations inactive for 24 hours (ADR-0011), and daily check counts older than 90 days (ADR-0013), and maintenance windows that ended more than 90 days ago (ADR-0016): hourly, in batches of 10,000 rows, by one worker at a time (PostgreSQL advisory lock).
+- Marks each check made in a maintenance window of its monitor (ADR-0016) and opens no incident for it then. The location counters go on, so a monitor still down after the window gets its `down` incident with the first check after it. Rule incidents (burn rates, anomalies) do not open in a window either; open incidents resolve as usual.
 - Applies results to alert rules and delivers queued notifications (`internal/notify`): a notifier loop claims due outbox rows with leases, sends each to its channel (a signed webhook, a Slack incoming webhook or email over SMTP) and schedules retries (ADR-0004, ADR-0014).
 - Runs a rule loop once a minute (`internal/worker/rules.go`), one worker at a time (advisory lock). It opens or resolves rule incidents, with their notifications, in a transaction that locks the monitor row:
   - SLO burn rates (ADR-0009): counts the checks of monitors with an SLO in one query; `slo_burn_fast` and `slo_burn_slow` incidents.
@@ -59,10 +61,11 @@ flowchart LR
 - `monitors`: target configuration.
 - `monitor_locations`: per monitor and location, the schedule and lease, the `down` rule's counters and whether that location is down (ADR-0011).
 - `worker_locations`: each location and when one of its workers last polled; active while seen in the last 2 minutes.
-- `probe_results`: immutable record of each execution, with the `location` it ran from. Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
+- `probe_results`: immutable record of each execution, with the `location` it ran from. `maintenance` is set when it ran in a maintenance window, never recomputed: such checks are left out of availability, the SLO, burn rates, latency baselines and anomalies, and the status page counts (ADR-0016). Deleted after `RETENTION_PROBE_RESULTS` (30 days by default, ADR-0005).
 - `incidents`: periods during which a monitor broke a rule: `down` (consecutive failures in a majority of active locations, ADR-0004, ADR-0011), an SLO burn rate (`slo_burn_fast`, `slo_burn_slow`, ADR-0009) or a latency anomaly (`latency_anomaly`, ADR-0010); at most one open per monitor and kind. An admin may add an AI summary (`summary`, `summary_model`, `summary_created_at`, ADR-0012).
 - `latency_baselines`: each monitor's usual latency (median and MAD of the past week's successful checks), recomputed hourly by the rule loop (ADR-0010).
 - `monitor_daily_checks`: checks and failures per monitor and UTC day, all locations together, kept 90 days whatever the probe result retention, for the status page (ADR-0013).
+- `maintenance_windows`, `maintenance_window_monitors`: planned maintenance, one-off, with the monitors it covers (ADR-0016). The title is public when a window covers a public monitor.
 - `notification_channels`: where notifications go, of type `webhook`, `slack` or `email`; every enabled channel receives every incident (ADR-0004, ADR-0014). Checks tie the fields to the type: a URL for webhook and Slack, 1–10 recipients for email, a signing secret for webhooks only, stored but never returned by the API. The type cannot change.
 - `notifications`: the outbox. One row per incident change and channel, written in the transaction that opened or resolved the incident and delivered later by the worker. Sent and failed rows are deleted after `RETENTION_NOTIFICATIONS` (30 days); incidents are kept.
 - `api_keys`: API keys with their role (`admin` or `viewer`), stored as SHA-256 hashes; the key itself is shown once, when created (ADR-0006).
@@ -186,6 +189,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_worker_latency_baseline_refreshes_total{result}` | counter | Hourly baseline refreshes: `completed` or `error` |
 | `observatory_worker_latency_baseline_refresh_duration_seconds` | histogram | Duration of completed baseline refreshes |
 | `observatory_worker_daily_checks_refreshes_total{result}` | counter | Refreshes of daily check counts for the status page: `completed` or `error` (ADR-0013) |
+| `observatory_incidents_suppressed_total{kind}` | counter | Incident openings skipped because the monitor was in a maintenance window, by kind; counted on every check or rule round that would have opened one (ADR-0016) |
 | `observatory_notifier_deliveries_total{outcome}` | counter | Recorded delivery attempts: `sent`, `retry` (failed, retried later) or `failed` (given up) |
 | `observatory_notifier_record_failures_total{reason}` | counter | Attempts whose outcome was not recorded: `lease_lost` (another worker took over and counts it) or `error` |
 | `observatory_notifier_claim_errors_total` | counter | Failed claims of due notifications |
@@ -194,7 +198,7 @@ Worker (`:9102`): `/metrics` and `/healthz`.
 | `observatory_notifications_pending` | gauge | Notifications not yet sent or given up, including those waiting for a retry |
 | `observatory_notifications_overdue_seconds` | gauge | How long the most overdue pending notification has been due; grows when delivery stalls |
 | `observatory_alerting_state_errors_total` | counter | Scrapes in which the three gauges above could not be read |
-| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results`, `notifications`, `monitor_locations` (inactive locations) or `monitor_daily_checks` |
+| `observatory_retention_deleted_rows_total{table}` | counter | Rows deleted past their retention: `probe_results`, `notifications`, `monitor_locations` (inactive locations), `monitor_daily_checks` or `maintenance_windows` |
 | `observatory_retention_runs_total{result}` | counter | Pruning rounds: `completed`, `skipped` (another worker holds the lock) or `error` |
 | `observatory_retention_last_success_timestamp_seconds` | gauge | This worker's last completed round; with several workers only the lock holder advances it, so alert on `max()` |
 

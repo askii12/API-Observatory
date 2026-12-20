@@ -24,6 +24,7 @@ type Metrics struct {
 	baselineRefreshes *prometheus.CounterVec
 	baselineDuration  prometheus.Histogram
 	dailyRefreshes    *prometheus.CounterVec
+	suppressed        *prometheus.CounterVec
 	info              *prometheus.GaugeVec
 }
 
@@ -140,6 +141,12 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Name:      "daily_checks_refreshes_total",
 			Help:      "Refreshes of the status page's daily check counts (ADR-0013): completed or error.",
 		}, []string{"result"}),
+		// Not under the worker subsystem: named as in ADR-0016.
+		suppressed: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Name:      "incidents_suppressed_total",
+			Help:      "Incident openings skipped because the monitor was in a maintenance window (ADR-0016), by kind.",
+		}, []string{"kind"}),
 	}
 
 	// Create every labelled series up front, so they are exported as 0
@@ -154,6 +161,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		for _, transition := range []domain.IncidentTransition{domain.IncidentOpened, domain.IncidentResolved} {
 			m.incidents.WithLabelValues(string(kind), string(transition))
 		}
+		m.suppressed.WithLabelValues(string(kind))
 	}
 	for _, result := range []string{ruleRunCompleted, ruleRunSkipped, ruleRunError} {
 		m.ruleRuns.WithLabelValues(result)
@@ -180,6 +188,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.baselineRefreshes,
 			m.baselineDuration,
 			m.dailyRefreshes,
+			m.suppressed,
 		)
 	}
 

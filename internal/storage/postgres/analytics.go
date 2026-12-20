@@ -27,23 +27,25 @@ func (r *AnalyticsRepository) GetMonitorMetrics(
 		return nil, fmt.Errorf("from must be before to")
 	}
 
+	// The check counts and the success rate leave out checks made in
+	// maintenance (ADR-0016); the latency figures include them.
 	const query = `
 		SELECT
-			COUNT(*),
+			COUNT(*) FILTER (WHERE NOT maintenance),
 
 			COUNT(*) FILTER (
-				WHERE status = 'success'
+				WHERE status = 'success' AND NOT maintenance
 			),
 
 			COUNT(*) FILTER (
-				WHERE status = 'failure'
+				WHERE status = 'failure' AND NOT maintenance
 			),
 
 			CASE
-				WHEN COUNT(*) = 0 THEN NULL
+				WHEN COUNT(*) FILTER (WHERE NOT maintenance) = 0 THEN NULL
 				ELSE (
-					COUNT(*) FILTER (WHERE status = 'success')
-					* 100.0 / COUNT(*)
+					COUNT(*) FILTER (WHERE status = 'success' AND NOT maintenance)
+					* 100.0 / COUNT(*) FILTER (WHERE NOT maintenance)
 				)::DOUBLE PRECISION
 			END,
 
@@ -185,6 +187,8 @@ func (r *AnalyticsRepository) GetAvailabilityTimeline(
 			WHERE monitor_id = $1
 				AND checked_at >= $2
 				AND checked_at < $3
+				-- Maintenance checks are left out (ADR-0016).
+				AND NOT maintenance
 			GROUP BY bucket_start
 		)
 		SELECT

@@ -26,6 +26,7 @@ const page: StatusPage = {
     { monitor: "API", opened_at: "2026-12-13T09:00:00Z", resolved_at: null },
     { monitor: "Website", opened_at: "2026-12-10T09:00:00Z", resolved_at: "2026-12-10T09:12:00Z" },
   ],
+  maintenance: [],
 };
 
 describe("status page", () => {
@@ -55,6 +56,22 @@ describe("status page", () => {
     renderApp(<App />, fakeFetch({ "/api/v1/status": { ...page, status: "operational", monitors: [], incidents: [] } }), "/status");
     expect(await screen.findByText("No services are listed yet.")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("All systems operational");
+  });
+
+  it("shows maintenance windows and the maintenance state", async () => {
+    const withMaintenance: StatusPage = {
+      ...page,
+      monitors: [{ name: "API", status: "maintenance", uptime: 1, days: days() }],
+      maintenance: [
+        { title: "Database upgrade", starts_at: "2026-12-13T09:30:00Z", ends_at: "2026-12-13T11:00:00Z", monitors: ["API"] },
+        { title: "Network change", starts_at: "2026-12-14T09:30:00Z", ends_at: "2026-12-14T10:00:00Z", monitors: ["API", "Website"] },
+      ],
+    };
+    renderApp(<App />, fakeFetch({ "/api/v1/status": withMaintenance }), "/status");
+    expect(await screen.findByText("Scheduled maintenance")).toBeInTheDocument();
+    expect(screen.getByText(/Database upgrade \(API\): in progress, until/)).toBeInTheDocument();
+    expect(screen.getByText(/Network change \(API, Website\): /)).not.toHaveTextContent("in progress");
+    expect(screen.getByText("Maintenance", { selector: ".state" })).toBeInTheDocument();
   });
 
   it("reports an API failure", async () => {

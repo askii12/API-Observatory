@@ -33,6 +33,7 @@ func (s *RuleStore) RefreshLatencyBaselines(ctx context.Context, now time.Time) 
 			JOIN monitors AS m ON m.id = r.monitor_id
 			WHERE m.enabled AND m.alerts_enabled
 			  AND r.status = 'success'
+			  AND NOT r.maintenance
 			  AND r.checked_at >= $1::timestamptz - make_interval(secs => $2)
 			  AND r.checked_at < $1::timestamptz - make_interval(secs => $3)
 		),
@@ -95,6 +96,7 @@ func (s *RuleStore) ListAnomalyCandidates(ctx context.Context, now time.Time) ([
 			FROM probe_results AS r
 			WHERE r.monitor_id = m.id
 			  AND r.status = 'success'
+			  AND NOT r.maintenance
 			  AND r.checked_at >= $1::timestamptz - make_interval(secs => LEAST($3, GREATEST($2, $4 * m.interval_seconds)))
 			  AND r.checked_at < $1::timestamptz
 		) AS recent
