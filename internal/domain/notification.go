@@ -16,8 +16,9 @@ const (
 	MaxChannelSecretLength = 256
 )
 
-// NotificationChannel is where incident notifications are delivered. Every
-// enabled channel receives every incident (ADR-0004). Which fields it has
+// NotificationChannel is where incident notifications are delivered. An
+// enabled channel receives every incident (ADR-0004), or with Tags only those
+// of monitors with any of them (ADR-0024). Which fields it has
 // depends on its type (ADR-0014): webhooks a URL and a secret, Slack a URL,
 // email recipients.
 type NotificationChannel struct {
@@ -28,6 +29,10 @@ type NotificationChannel struct {
 	URL *string `json:"url"`
 	// Recipients are the addresses of an email channel; nil otherwise.
 	Recipients []string `json:"recipients"`
+	// Tags route incidents to the channel (ADR-0024): empty receives every
+	// incident, otherwise those of monitors with any of these tags. Sorted,
+	// never nil.
+	Tags []string `json:"tags"`
 
 	// Secret signs webhook requests; empty for other types. It is
 	// write-only: never serialized.

@@ -12,6 +12,7 @@ const channel: NotificationChannel = {
   type: "webhook",
   url: "https://hooks.example.com/ops",
   recipients: null,
+  tags: [],
   enabled: true,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -33,6 +34,7 @@ describe("validateChannel", () => {
     url: "https://hooks.example.com",
     secret: "s".repeat(16),
     recipients: "",
+    tags: "",
     enabled: true,
   };
 
@@ -72,14 +74,22 @@ describe("validateChannel", () => {
       name: "ops",
       enabled: true,
       recipients: ["a@example.com", "b@example.com"],
+      tags: [],
     });
     expect(toChannelInput({ ...valid, type: "slack", url: " https://hooks.slack.com/services/x " })).toEqual({
       type: "slack",
       name: "ops",
       enabled: true,
       url: "https://hooks.slack.com/services/x",
+      tags: [],
     });
     expect(parseRecipients("")).toEqual([]);
+  });
+
+  it("checks tags like the API", () => {
+    expect(validateChannel({ ...valid, tags: "team:payments, env:prod" }, true)).toEqual({});
+    expect(validateChannel({ ...valid, tags: "Team" }, true).tags).toBeDefined();
+    expect(toChannelInput({ ...valid, tags: "team:payments, env:prod, team:payments" }).tags).toEqual(["env:prod", "team:payments"]);
   });
 
   it("generates 256-bit hex secrets", () => {
@@ -132,6 +142,7 @@ describe("channels", () => {
       url: "https://hooks.example.com/ops",
       enabled: true,
       secret,
+      tags: [],
     });
   });
 
@@ -154,7 +165,7 @@ describe("channels", () => {
 
     await screen.findByRole("heading", { name: "Notification channels" });
     const body = bodyOf(fetchFn, "PUT", "/api/v1/notification-channels/c1");
-    expect(body).toEqual({ type: "webhook", name: "ops hook", url: "https://hooks.example.com/ops", enabled: false });
+    expect(body).toEqual({ type: "webhook", name: "ops hook", url: "https://hooks.example.com/ops", enabled: false, tags: [] });
     expect(body).not.toHaveProperty("secret");
   });
 
@@ -182,7 +193,42 @@ describe("channels", () => {
       name: "mail",
       enabled: true,
       recipients: ["ops@example.com", "oncall@example.com"],
+      tags: [],
     });
+  });
+
+  it("routes a channel by tags, suggesting tags in use", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    const user = userEvent.setup();
+    const routed = { ...channel, tags: ["team:payments"] };
+    const fetchFn = fakeFetch({
+      ...admin,
+      "/api/v1/monitor-tags": [
+        { tag: "env:prod", monitors: 3 },
+        { tag: "team:payments", monitors: 2 },
+      ],
+      "/api/v1/notification-channels/c1": (_url, init) => ({ status: 200, body: init?.method === "PUT" ? routed : channel }),
+      "/api/v1/notification-channels": () => ({ status: 200, body: [routed] }),
+    });
+    renderApp(<App />, fetchFn, "/channels/c1/edit");
+
+    const tags = await screen.findByLabelText("Route by tags");
+    await user.type(tags, "team:paymnts");
+    expect(await screen.findByText(/No monitor has team:paymnts yet/)).toBeInTheDocument();
+    await user.clear(tags);
+    await user.click(await screen.findByRole("button", { name: "team:payments" }));
+    expect(tags).toHaveValue("team:payments");
+    expect(screen.queryByText(/No monitor has/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("link", { name: "team:payments" })).toHaveAttribute("href", "/?tag=team%3Apayments");
+    expect(bodyOf(fetchFn, "PUT", "/api/v1/notification-channels/c1")?.tags).toEqual(["team:payments"]);
+  });
+
+  it("shows channels without tags as receiving all incidents", async () => {
+    sessionStorage.setItem("observatory.apiKey", VALID_KEY);
+    renderApp(<App />, fakeFetch({ ...admin, "/api/v1/notification-channels": [channel] }), "/channels");
+    expect(await screen.findByText("All")).toBeInTheDocument();
   });
 
   it("reports test deliveries", async () => {

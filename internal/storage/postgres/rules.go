@@ -195,7 +195,8 @@ func (s *RuleStore) Apply(ctx context.Context, d domain.RuleDecision, at time.Ti
 // active maintenance window, and whose last reminder (or opening) is at
 // least reminder_minutes before now (ADR-0023). One statement: the
 // incidents are counted, and each gets one outbox row per enabled channel
-// numbered by its new reminder_count. It returns how many incidents were
+// numbered by its new reminder_count, for the channels that receive the
+// incident by tags (ADR-0024). It returns how many incidents were
 // reminded and how many notifications were queued.
 func (s *RuleStore) QueueReminders(ctx context.Context, now time.Time) (incidents, notifications int, err error) {
 	err = s.db.QueryRowContext(ctx, `
@@ -221,13 +222,14 @@ func (s *RuleStore) QueueReminders(ctx context.Context, now time.Time) (incident
 			SET reminded_at = $1, reminder_count = i.reminder_count + 1
 			FROM due
 			WHERE i.id = due.id
-			RETURNING i.id, i.reminder_count
+			RETURNING i.id, i.monitor_id, i.reminder_count
 		), queued AS (
 			INSERT INTO notifications (incident_id, channel_id, event, sequence)
 			SELECT r.id, c.id, 'reminder', r.reminder_count
 			FROM reminded AS r
-			CROSS JOIN notification_channels AS c
-			WHERE c.enabled
+			JOIN monitors AS m ON m.id = r.monitor_id
+			JOIN notification_channels AS c
+			  ON c.enabled AND (cardinality(c.tags) = 0 OR c.tags && m.tags)
 			RETURNING 1
 		)
 		SELECT (SELECT COUNT(*) FROM reminded), (SELECT COUNT(*) FROM queued)

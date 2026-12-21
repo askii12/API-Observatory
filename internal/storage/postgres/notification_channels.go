@@ -20,10 +20,11 @@ func NewNotificationChannelRepository(db *sql.DB) *NotificationChannelRepository
 
 // channelColumns lists the columns scanChannel reads, in its order. The
 // secret is not among them: only the notifier reads it.
-const channelColumns = `id, name, type, url, enabled, created_at, updated_at, array_to_json(recipients)::text`
+const channelColumns = `id, name, type, url, enabled, created_at, updated_at, array_to_json(recipients)::text, array_to_json(tags)::text`
 
 func scanChannel(row rowScanner, channel *domain.NotificationChannel, extra ...any) error {
 	var recipients sql.NullString
+	var tags string
 	dest := append([]any{
 		&channel.ID,
 		&channel.Name,
@@ -33,9 +34,13 @@ func scanChannel(row rowScanner, channel *domain.NotificationChannel, extra ...a
 		&channel.CreatedAt,
 		&channel.UpdatedAt,
 		&recipients,
+		&tags,
 	}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return err
+	}
+	if err := json.Unmarshal([]byte(tags), &channel.Tags); err != nil {
+		return fmt.Errorf("decode tags: %w", err)
 	}
 	return scanRecipients(recipients, &channel.Recipients)
 }
@@ -57,13 +62,13 @@ func (r *NotificationChannelRepository) Create(
 	channel *domain.NotificationChannel,
 ) error {
 	const query = `
-		INSERT INTO notification_channels (name, type, url, secret, enabled, recipients)
-		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6)
+		INSERT INTO notification_channels (name, type, url, secret, enabled, recipients, tags)
+		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7)
 		RETURNING ` + channelColumns
 
 	err := scanChannel(r.db.QueryRowContext(
 		ctx, query,
-		channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled, recipientsArg(channel.Recipients),
+		channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled, recipientsArg(channel.Recipients), tagsArg(channel.Tags),
 	), channel)
 	if err != nil {
 		return fmt.Errorf("create notification channel: %w", err)
@@ -130,13 +135,14 @@ func (r *NotificationChannelRepository) Update(
 			secret = COALESCE(NULLIF($5, ''), secret),
 			enabled = $6,
 			recipients = $7,
+			tags = $8,
 			updated_at = NOW()
 		WHERE id = $1
 		RETURNING ` + channelColumns
 
 	err := scanChannel(r.db.QueryRowContext(
 		ctx, query,
-		channel.ID, channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled, recipientsArg(channel.Recipients),
+		channel.ID, channel.Name, channel.Type, channel.URL, channel.Secret, channel.Enabled, recipientsArg(channel.Recipients), tagsArg(channel.Tags),
 	), channel)
 	if errors.Is(err, sql.ErrNoRows) || isInvalidID(err) {
 		return fmt.Errorf("notification channel %s: %w", channel.ID, domain.ErrNotFound)

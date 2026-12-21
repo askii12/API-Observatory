@@ -216,6 +216,9 @@ export interface NotificationChannel {
   // url is null for email channels, recipients for the others.
   url: string | null;
   recipients: string[] | null;
+  // Routes incidents (ADR-0024): empty for every incident, otherwise those
+  // of monitors with any of these tags.
+  tags: string[];
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -232,6 +235,8 @@ export interface ChannelInput {
   url?: string;
   secret?: string;
   recipients?: string[];
+  // Sent in full; [] routes every incident to the channel.
+  tags?: string[];
 }
 
 export interface ChannelTestResult {

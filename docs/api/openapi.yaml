@@ -2675,7 +2675,7 @@ components:
 
     NotificationChannel:
       type: object
-      required: [id, name, type, url, recipients, enabled, created_at, updated_at]
+      required: [id, name, type, url, recipients, tags, enabled, created_at, updated_at]
       properties:
         id:
           type: string
@@ -2694,6 +2694,8 @@ components:
             type: string
             format: email
           description: Email addresses; null except for email channels.
+        tags:
+          $ref: "#/components/schemas/ChannelTags"
         enabled:
           type: boolean
           description: Disabled channels receive no notifications.
@@ -2722,6 +2724,8 @@ components:
         enabled:
           type: boolean
           default: true
+        tags:
+          $ref: "#/components/schemas/ChannelTags"
 
     UpdateNotificationChannelRequest:
       type: object
@@ -2740,6 +2744,27 @@ components:
           $ref: "#/components/schemas/ChannelRecipients"
         enabled:
           type: boolean
+        tags:
+          type: [array, "null"]
+          maxItems: 10
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Tag"
+          description: Omitted keeps the current tags; [] or null removes all, so the channel receives every incident.
+
+    ChannelTags:
+      type: array
+      maxItems: 10
+      uniqueItems: true
+      items:
+        $ref: "#/components/schemas/Tag"
+      default: []
+      description: |
+        Routes incidents to the channel (ADR-0024), returned sorted. Empty:
+        every incident. Otherwise only incidents of monitors that have at
+        least one of these tags. Each notification is routed when it is
+        queued; the test endpoint ignores tags.
+      example: [team:payments]
 
     ChannelName:
       type: string

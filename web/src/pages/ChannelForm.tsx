@@ -6,7 +6,7 @@ import { useAuth } from "../auth";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { byteLength } from "../format";
 import { useApi } from "../useApi";
-import { isHttpUrl } from "./MonitorForm";
+import { isHttpUrl, parseTags, tagsError } from "./MonitorForm";
 
 // Limits of the API, in UTF-8 bytes like its checks.
 export const SECRET_BYTES = [16, 256] as const;
@@ -26,6 +26,8 @@ export interface ChannelFields {
   url: string;
   secret: string;
   recipients: string;
+  // tags is the text as typed (ADR-0024).
+  tags: string;
   enabled: boolean;
 }
 
@@ -64,6 +66,8 @@ export function validateChannel(input: ChannelFields, creating: boolean): Channe
   const errors: ChannelErrors = {};
   const name = input.name.trim();
   if (name === "" || byteLength(name) > 120) errors.name = "Required, at most 120 bytes.";
+  const tagError = tagsError(parseTags(input.tags));
+  if (tagError) errors.tags = tagError;
 
   switch (input.type) {
     case "webhook":
@@ -95,7 +99,7 @@ export function validateChannel(input: ChannelFields, creating: boolean): Channe
 
 // toChannelInput builds the request body with only the chosen type's fields.
 export function toChannelInput(input: ChannelFields): ChannelInput {
-  const body: ChannelInput = { type: input.type, name: input.name.trim(), enabled: input.enabled };
+  const body: ChannelInput = { type: input.type, name: input.name.trim(), enabled: input.enabled, tags: parseTags(input.tags) };
   switch (input.type) {
     case "webhook":
       body.url = input.url.trim();
@@ -138,9 +142,10 @@ export function ChannelFormPage() {
         url: existing.data.url ?? "",
         secret: "",
         recipients: (existing.data.recipients ?? []).join(", "),
+        tags: existing.data.tags.join(", "),
         enabled: existing.data.enabled,
       }
-    : { type: "webhook", name: "", url: "", secret: "", recipients: "", enabled: true };
+    : { type: "webhook", name: "", url: "", secret: "", recipients: "", tags: "", enabled: true };
   return <ChannelForm key={id ?? "new"} id={id} initial={initial} />;
 }
 
@@ -152,6 +157,13 @@ function ChannelForm({ id, initial }: { id: string | undefined; initial: Channel
   const [failure, setFailure] = useState<ApiError>();
   const [busy, setBusy] = useState(false);
   const creating = id === undefined;
+  // Tags in use, to suggest and to flag tags no monitor has (ADR-0024).
+  // Optional: the form works without them.
+  const known = useApi((client, signal) => client.listMonitorTags(signal), [], 0);
+  const typed = parseTags(input.tags);
+  const inUse = new Set((known.data ?? []).map((t) => t.tag));
+  const suggestions = [...inUse].filter((tag) => !typed.includes(tag));
+  const unknown = known.data ? typed.filter((tag) => !inUse.has(tag)) : [];
 
   const set = <K extends keyof ChannelFields>(key: K, value: ChannelFields[K]) =>
     setInput((previous) => ({ ...previous, [key]: value }));
@@ -307,6 +319,42 @@ function ChannelForm({ id, initial }: { id: string | undefined; initial: Channel
             )}
           </div>
         )}
+
+        <div className="field">
+          <label htmlFor="tags">Route by tags</label>
+          <input
+            id="tags"
+            value={input.tags}
+            placeholder="team:payments"
+            spellCheck={false}
+            aria-invalid={errors.tags ? true : undefined}
+            aria-describedby={describedBy("tags")}
+            onChange={(event) => set("tags", event.target.value)}
+          />
+          {error("tags") ?? (
+            <p className="hint">
+              Empty: every incident. Otherwise only incidents of monitors with any of these tags, separated by commas.
+            </p>
+          )}
+          {unknown.length > 0 && (
+            <p className="hint warn-text">No monitor has {unknown.join(", ")} yet: nothing is routed by it.</p>
+          )}
+          {suggestions.length > 0 && (
+            <p className="tag-suggestions">
+              <span className="muted">In use:</span>
+              {suggestions.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="tag"
+                  onClick={() => set("tags", [...typed, tag].join(", "))}
+                >
+                  {tag}
+                </button>
+              ))}
+            </p>
+          )}
+        </div>
 
         <label className="check">
           <input type="checkbox" checked={input.enabled} onChange={(event) => set("enabled", event.target.checked)} />

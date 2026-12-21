@@ -167,12 +167,18 @@ func (r *ProbeResultRepository) Record(
 }
 
 // queueNotifications writes the outbox rows for an incident change, one per
-// enabled channel (ADR-0004). It runs in the transaction of the change, so a
+// enabled channel that receives the incident (ADR-0004): one without tags,
+// or with any of the monitor's tags (ADR-0024). It runs in the transaction of the change, so a
 // crash cannot leave one without the other.
 func queueNotifications(ctx context.Context, tx *sql.Tx, incidentID string, transition domain.IncidentTransition) (int, error) {
 	queued, err := tx.ExecContext(ctx, `
 		INSERT INTO notifications (incident_id, channel_id, event)
-		SELECT $1, id, $2 FROM notification_channels WHERE enabled
+		SELECT i.id, c.id, $2
+		FROM incidents AS i
+		JOIN monitors AS m ON m.id = i.monitor_id
+		JOIN notification_channels AS c
+		  ON c.enabled AND (cardinality(c.tags) = 0 OR c.tags && m.tags)
+		WHERE i.id = $1
 	`, incidentID, string(transition))
 	if err != nil {
 		return 0, fmt.Errorf("queue notifications: %w", err)

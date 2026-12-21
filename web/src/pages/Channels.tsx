@@ -58,7 +58,7 @@ export function Channels() {
           </Link>
         </div>
       </header>
-      <p className="muted">Every enabled channel (a signed webhook, a Slack channel or email) is told when any monitor opens or resolves an incident.</p>
+      <p className="muted">Every enabled channel (a signed webhook, a Slack channel or email) is told when a monitor opens or resolves an incident: every incident, or with tags only those of monitors with any of them.</p>
       <ErrorNotice error={channels.error} />
       <ErrorNotice error={actionError} />
       {channels.loading && !channels.data && <p className="muted">Loading…</p>}
@@ -70,6 +70,7 @@ export function Channels() {
               <th>Name</th>
               <th>Type</th>
               <th>Destination</th>
+              <th>Incidents</th>
               <th>Status</th>
               <th>Actions</th>
             </tr>
@@ -80,6 +81,19 @@ export function Channels() {
                 <td>{channel.name}</td>
                 <td>{channelTypeLabel(channel.type)}</td>
                 <td className="url">{channel.type === "email" ? (channel.recipients ?? []).join(", ") : channel.url}</td>
+                <td>
+                  {channel.tags.length === 0 ? (
+                    <span className="muted">All</span>
+                  ) : (
+                    <span className="tags">
+                      {channel.tags.map((tag) => (
+                        <Link key={tag} className="tag" to={`/?${new URLSearchParams({ tag })}`} title="Monitors with this tag">
+                          {tag}
+                        </Link>
+                      ))}
+                    </span>
+                  )}
+                </td>
                 <td>{channel.enabled ? "Enabled" : <span className="muted">Disabled</span>}</td>
                 <td>
                   <div className="row-actions">

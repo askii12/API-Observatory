@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,7 +96,7 @@ func serveChannel(server http.Handler, method, path, body string) *httptest.Resp
 func existingChannels() map[string]domain.NotificationChannel {
 	return map[string]domain.NotificationChannel{testChannelID: {
 		ID: testChannelID, Name: "ops", Type: domain.ChannelTypeWebhook,
-		URL: new("https://hooks.example.com/ops"), Secret: "stored-secret-value", Enabled: true,
+		URL: new("https://hooks.example.com/ops"), Secret: "stored-secret-value", Enabled: true, Tags: []string{"team:ops"},
 	}}
 }
 
@@ -128,6 +129,9 @@ func TestCreateChannelRejectsInvalidFields(t *testing.T) {
 		"long secret":    func(b map[string]any) { b["secret"] = strings.Repeat("s", 257) },
 		"unknown field":  func(b map[string]any) { b["routing"] = "all" },
 		"secret as null": func(b map[string]any) { b["secret"] = nil },
+		"bad tag":        func(b map[string]any) { b["tags"] = []string{"Team Payments"} },
+		"too many tags":  func(b map[string]any) { b["tags"] = []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"} },
+		"duplicate tags": func(b map[string]any) { b["tags"] = []string{"a", "a"} },
 	}
 
 	for name, mutate := range tests {
@@ -345,5 +349,39 @@ func TestUpdateChannelKeepsType(t *testing.T) {
 		`{"name": "ops", "url": "https://hooks.example.com", "enabled": true}`)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("missing channel: %d", rec.Code)
+	}
+}
+
+func TestChannelTags(t *testing.T) {
+	repo := &mockChannelRepository{}
+	server := newChannelServer(repo)
+	rec := serveChannel(server, http.MethodPost, "/api/v1/notification-channels",
+		`{"name": "ops", "url": "https://hooks.example.com/ops", "secret": "0123456789abcdef", "tags": ["team:payments", "env:prod"]}`)
+	if rec.Code != http.StatusCreated || !slices.Equal(repo.saved.Tags, []string{"env:prod", "team:payments"}) {
+		t.Fatalf("create: status = %d, tags = %v", rec.Code, repo.saved.Tags)
+	}
+	rec = serveChannel(server, http.MethodPost, "/api/v1/notification-channels",
+		`{"name": "all", "url": "https://hooks.example.com/ops", "secret": "0123456789abcdef"}`)
+	if rec.Code != http.StatusCreated || repo.saved.Tags == nil || len(repo.saved.Tags) != 0 {
+		t.Errorf("no tags: status = %d, tags = %#v, want empty", rec.Code, repo.saved.Tags)
+	}
+
+	repo = &mockChannelRepository{channels: existingChannels()}
+	server = newChannelServer(repo)
+	path := "/api/v1/notification-channels/" + testChannelID
+	base := `"name": "ops", "url": "https://hooks.example.com/ops", "enabled": true`
+	for _, step := range []struct {
+		extra string
+		want  []string
+	}{
+		{``, []string{"team:ops"}}, // omitted keeps them
+		{`, "tags": ["team:search"]`, []string{"team:search"}},
+		{`, "tags": []`, []string{}},
+		{`, "tags": null`, []string{}},
+	} {
+		rec := serveChannel(server, http.MethodPut, path, `{`+base+step.extra+`}`)
+		if rec.Code != http.StatusOK || !slices.Equal(repo.saved.Tags, step.want) || repo.saved.Tags == nil {
+			t.Errorf("%q: status = %d, tags = %#v, want %v", step.extra, rec.Code, repo.saved.Tags, step.want)
+		}
 	}
 }

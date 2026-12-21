@@ -95,6 +95,14 @@ export function parseTags(text: string): string[] {
 // The API's tag rule (ADR-0022).
 const TAG = /^[a-z0-9][a-z0-9._:\/-]*$/;
 
+// tagsError checks tags against the API's rules; undefined when they pass.
+export function tagsError(tags: string[]): string | undefined {
+  const bad = tags.find((tag) => !TAG.test(tag) || tag.length > LIMITS.tag);
+  if (bad !== undefined) return `"${bad}": lower-case letters, digits and - _ . : /, at most ${LIMITS.tag} characters.`;
+  if (tags.length > LIMITS.tags) return `At most ${LIMITS.tags} tags.`;
+  return undefined;
+}
+
 // parseSLOTarget reads the form field: empty means no SLO, anything that is
 // not a number is NaN, which validation rejects.
 export function parseSLOTarget(text: string): number | null {
@@ -198,12 +206,8 @@ export function validateMonitor(input: MonitorInput): FieldErrors {
   if (input.public_name !== null && [...input.public_name.trim()].length > LIMITS.publicName) {
     errors.public_name = `At most ${LIMITS.publicName} characters.`;
   }
-  const badTag = input.tags.find((tag) => !TAG.test(tag) || tag.length > LIMITS.tag);
-  if (badTag !== undefined) {
-    errors.tags = `"${badTag}": lower-case letters, digits and - _ . : /, at most ${LIMITS.tag} characters.`;
-  } else if (input.tags.length > LIMITS.tags) {
-    errors.tags = `At most ${LIMITS.tags} tags.`;
-  }
+  const tagError = tagsError(input.tags);
+  if (tagError) errors.tags = tagError;
   if (input.status_group !== null && [...input.status_group.trim()].length > LIMITS.statusGroup) {
     errors.status_group = `At most ${LIMITS.statusGroup} characters.`;
   }

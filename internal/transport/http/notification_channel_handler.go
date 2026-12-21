@@ -33,7 +33,9 @@ func NewNotificationChannelHandler(
 // fields: webhook a URL and a secret, slack a Slack incoming webhook URL,
 // email recipients. A webhook's secret is required on create and kept when
 // omitted on update; it is never returned. On create enabled defaults to
-// true; on update it is required, as for monitors.
+// true; on update it is required, as for monitors. tags route incidents
+// (ADR-0024): omitted, they are empty on create and kept on update; null or []
+// clears them.
 type channelRequest struct {
 	Name       string             `json:"name"`
 	Type       domain.ChannelType `json:"type"`
@@ -41,6 +43,7 @@ type channelRequest struct {
 	Secret     *string            `json:"secret"`
 	Recipients []string           `json:"recipients"`
 	Enabled    *bool              `json:"enabled"`
+	Tags       optionalStrings    `json:"tags"`
 }
 
 const invalidChannelFields = "invalid notification channel fields"
@@ -53,6 +56,8 @@ func (req channelRequest) toChannel(t domain.ChannelType, create bool) (*domain.
 		Type:    t,
 		Enabled: true,
 	}
+	tags, tagsOK := domain.NormalizeTags(req.Tags.Value)
+	channel.Tags = tags
 	if req.Enabled != nil {
 		channel.Enabled = *req.Enabled
 	}
@@ -60,7 +65,7 @@ func (req channelRequest) toChannel(t domain.ChannelType, create bool) (*domain.
 		channel.Secret = *req.Secret
 	}
 
-	valid := channel.Name != "" && len(channel.Name) <= 120
+	valid := channel.Name != "" && len(channel.Name) <= 120 && tagsOK
 	if !create && req.Enabled == nil {
 		valid = false
 	}
@@ -170,6 +175,9 @@ func (h *NotificationChannelHandler) Update(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	channel.ID = id
+	if !req.Tags.Set {
+		channel.Tags = current.Tags
+	}
 
 	if h.writeRepoError(w, r, h.repo.Update(r.Context(), channel), "failed to update notification channel") {
 		return

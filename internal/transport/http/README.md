@@ -81,6 +81,8 @@ GET /api/v1/monitors/{id}/results?limit=10&offset=0
 
 `maintenance` is true for a check made in a maintenance window of its monitor (ADR-0016): set when the check is recorded and never recomputed.
 
+Notification channels have `tags` (ADR-0024), validated like monitor tags; omitted on update they are kept, and `[]` or `null` clears them, so the channel receives every incident again. The routing itself is in the queries that queue notifications, not here; the test endpoint ignores tags.
+
 `POST /api/v1/incidents/{id}/acknowledge` (admin) records the key that took an open incident and stops its reminders (ADR-0023); a second call returns it unchanged and a resolved incident is a `409`. Only the first acknowledgement is audited, as `incident.acknowledge`. Monitors have `reminder_minutes`, 0 or 15 to 1440, kept when omitted on update like the alert fields.
 
 Monitors have `tags` and `status_group` (ADR-0022). Tags are validated by `domain.NormalizeTags` and returned sorted; `GET /api/v1/monitors?tag=a&tag=b` returns the monitors with every tag, and an invalid tag is a `400`, since it can never match. `GET /api/v1/monitor-tags` lists the tags in use with their counts. Only the group reaches the public status page.
